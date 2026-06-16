@@ -31,8 +31,12 @@ export function AdminLayout() {
 
         <nav style={{ flex: 1, padding: '16px 12px' }}>
           <NavItem to="/admin/overview" icon="◈" label="Overview" />
+          <NavItem to="/admin/reports" icon="📊" label="Reports" />
           <NavItem to="/admin/shows" icon="🎭" label="Shows" />
           <NavItem to="/admin/users" icon="👤" label="Users" />
+          <NavItem to="/admin/comments" icon="💬" label="Comments" />
+          <NavItem to="/admin/payments" icon="💳" label="Payments" />
+          <NavItem to="/admin/calendar" icon="📅" label="Calendar" />
           <NavItem to="/" icon="↗" label="View site" />
         </nav>
 

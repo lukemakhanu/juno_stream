@@ -16,6 +16,7 @@ const AUTH_LINKS = [
   { to: '/browse', label: 'Browse' },
   { to: '/collections', label: 'Collections' },
   { to: '/history', label: 'History' },
+  { to: '/party/new', label: 'Watch Party' },
   { to: '/subscribe', label: 'Plans' },
 ]
 
@@ -154,6 +155,9 @@ export function Nav() {
           </nav>
 
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 16 }}>
+            {/* Profile switcher — visible when logged in, before the bell */}
+            {user && <ProfileSwitcher />}
+
             {/* Search */}
             <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
               {searchOpen && (
@@ -167,7 +171,7 @@ export function Nav() {
                     onKeyDown={e => {
                       if (e.key === 'Enter') {
                         const q = searchQuery.trim()
-                        if (q) { navigate(`/browse?q=${encodeURIComponent(q)}`); setSearchOpen(false) }
+                        if (q) { navigate(`/search?q=${encodeURIComponent(q)}`); setSearchOpen(false) }
                       }
                       if (e.key === 'Escape') setSearchOpen(false)
                     }}
@@ -212,6 +216,23 @@ export function Nav() {
                           </div>
                         </Link>
                       ))}
+                      <button
+                        onMouseDown={() => {
+                          const q = searchQuery.trim()
+                          if (q) { navigate(`/search?q=${encodeURIComponent(q)}`); setSearchOpen(false) }
+                        }}
+                        style={{
+                          display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                          width: '100%', padding: '10px 12px',
+                          background: 'none', border: 'none', borderTop: '1px solid rgba(255,255,255,0.06)',
+                          color: 'var(--gold)', fontSize: 13, fontWeight: 600, cursor: 'pointer',
+                          transition: 'background 0.15s',
+                        }}
+                        onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'rgba(212,175,55,0.06)' }}
+                        onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'none' }}
+                      >
+                        See all results for "{searchQuery.trim()}" →
+                      </button>
                     </div>
                   )}
                 </div>
@@ -255,7 +276,6 @@ export function Nav() {
             {/* Account area */}
             {user ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <ProfileSwitcher />
                 <Link to="/account" style={{ textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 8 }}>
                   <div style={{
                     width: 34, height: 34, borderRadius: '50%',

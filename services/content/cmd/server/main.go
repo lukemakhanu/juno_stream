@@ -50,6 +50,7 @@ func main() {
 	ratingRepo        := postgres.NewRatingRepository(pool)
 	captionRepo       := postgres.NewCaptionRepository(pool)
 	profileRepo       := postgres.NewProfileRepository(pool)
+	discussionRepo    := postgres.NewDiscussionRepository(pool)
 
 	// ── Command handlers ──────────────────────────────────────────────────────
 	createShowH    := command.NewCreateShowHandler(showRepo)
@@ -126,7 +127,7 @@ func main() {
 	srv := contenthttp.NewServer(
 		cfg.AdminKey, jwtSvc,
 		watchProgressRepo, watchlistRepo, userListsRepo, analyticsRepo, ratingRepo,
-		captionRepo, profileRepo,
+		captionRepo, profileRepo, discussionRepo, showRepo,
 		hub, notifyFn,
 		createShowH, publishShowH, setMediaH, addEpisodeH, markReadyH, updateShowH, updateEpisodeH,
 		getShowH, getEpisodeH, listShowsH, listFeaturedH, searchShowsH, listAllH,

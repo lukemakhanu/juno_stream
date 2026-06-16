@@ -21,6 +21,8 @@ type EpisodeView struct {
 	EpisodeNumber int
 	DurationMins  int
 	VideoKey      string
+	VideoKeyHD    string
+	VideoKeySD    string
 	ThumbnailURL  string
 	Status        string
 	PublishedAt   *time.Time
@@ -94,6 +96,8 @@ func (h *GetShowHandler) Handle(ctx context.Context, q GetShowQuery) (*ShowDetai
 			EpisodeNumber: ep.EpisodeNumber(),
 			DurationMins:  ep.DurationMins(),
 			VideoKey:      ep.VideoKey(),
+			VideoKeyHD:    ep.VideoKeyHD(),
+			VideoKeySD:    ep.VideoKeySD(),
 			ThumbnailURL:  ep.ThumbnailURL(),
 			Status:        string(ep.Status()),
 			PublishedAt:   ep.PublishedAt(),

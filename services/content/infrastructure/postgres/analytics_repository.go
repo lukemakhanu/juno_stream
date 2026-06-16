@@ -68,6 +68,43 @@ func (r *AnalyticsRepository) GetTrending(ctx context.Context, days, limit int) 
 	return result, rows.Err()
 }
 
+// RecentShowGenre pairs a show title with one of its genres, used to build
+// personalised "Because you watched" rows.
+type RecentShowGenre struct {
+	ShowTitle string
+	Genre     string
+}
+
+// GetUserRecentShowGenres returns the top `limit` genre entries from a user's
+// recent watch history (most recently updated first, deduplicated by show).
+func (r *AnalyticsRepository) GetUserRecentShowGenres(ctx context.Context, userID string, limit int) ([]RecentShowGenre, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT DISTINCT ON (s.id) s.title, UNNEST(s.genres) AS genre
+		FROM watch_progress wp
+		JOIN episodes e ON e.id = wp.episode_id
+		JOIN shows    s ON s.id = e.show_id
+		WHERE wp.user_id = $1
+		  AND s.status   = 'published'
+		  AND array_length(s.genres, 1) > 0
+		ORDER BY s.id, wp.updated_at DESC
+		LIMIT $2
+	`, userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var result []RecentShowGenre
+	for rows.Next() {
+		var rg RecentShowGenre
+		if err := rows.Scan(&rg.ShowTitle, &rg.Genre); err != nil {
+			return nil, err
+		}
+		result = append(result, rg)
+	}
+	return result, rows.Err()
+}
+
 func (r *AnalyticsRepository) GetStats(ctx context.Context) (*AnalyticsStats, error) {
 	var s AnalyticsStats
 

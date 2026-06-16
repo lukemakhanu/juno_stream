@@ -21,6 +21,8 @@ type EpisodeDetailView struct {
 	DurationMins  int
 	ThumbnailURL  string
 	StreamURL     string // video_key — a playable URL entered by the admin
+	StreamURLHD   string // video_key_hd — HD quality stream URL
+	StreamURLSD   string // video_key_sd — SD quality stream URL
 	IntroStart    int
 	IntroEnd      int
 	Status        string
@@ -64,6 +66,8 @@ func (h *GetEpisodeHandler) Handle(ctx context.Context, q GetEpisodeQuery) (*Epi
 		DurationMins:  ep.DurationMins(),
 		ThumbnailURL:  ep.ThumbnailURL(),
 		StreamURL:     ep.VideoKey(),
+		StreamURLHD:   ep.VideoKeyHD(),
+		StreamURLSD:   ep.VideoKeySD(),
 		IntroStart:    ep.IntroStart(),
 		IntroEnd:      ep.IntroEnd(),
 		Status:        string(ep.Status()),

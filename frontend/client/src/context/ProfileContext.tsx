@@ -2,6 +2,20 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { profilesApi, type Profile } from '../api/profiles'
 import { useAuth } from './AuthContext'
 
+const LS_KEY = 'juno_active_profile'
+
+function getSavedProfileId(): string | null {
+  try { return localStorage.getItem(LS_KEY) } catch { return null }
+}
+
+function saveProfileId(id: string): void {
+  try { localStorage.setItem(LS_KEY, id) } catch {}
+}
+
+function clearProfileId(): void {
+  try { localStorage.removeItem(LS_KEY) } catch {}
+}
+
 interface ProfileContextValue {
   profiles: Profile[]
   activeProfile: Profile | null
@@ -23,12 +37,21 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
 
   const reload = async () => {
     const token = await getToken()
-    if (!token) { setProfiles([]); setActiveProfileState(null); return }
+    if (!token) { setProfiles([]); setActiveProfileState(null); clearProfileId(); return }
     try {
       const res = await profilesApi.list(token)
       const list = res.profiles ?? []
       setProfiles(list)
       setActiveProfileState(prev => {
+        // Try to restore from localStorage on first load (prev === null)
+        if (!prev) {
+          const savedId = getSavedProfileId()
+          if (savedId) {
+            const saved = list.find(p => p.id === savedId)
+            if (saved) return saved
+          }
+        }
+        // Keep current if still valid
         if (prev && list.find(p => p.id === prev.id)) return prev
         return list[0] ?? null
       })
@@ -39,10 +62,13 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (user) reload()
-    else { setProfiles([]); setActiveProfileState(null) }
+    else { setProfiles([]); setActiveProfileState(null); clearProfileId() }
   }, [user])
 
-  const setActiveProfile = (p: Profile) => setActiveProfileState(p)
+  const setActiveProfile = (p: Profile) => {
+    setActiveProfileState(p)
+    saveProfileId(p.id)
+  }
 
   return (
     <ProfileContext.Provider value={{ profiles, activeProfile, setActiveProfile, reload }}>

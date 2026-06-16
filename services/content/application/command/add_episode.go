@@ -14,6 +14,8 @@ type AddEpisodeCommand struct {
 	EpisodeNumber int
 	DurationMins  int
 	VideoKey      string // storage key; streaming service generates signed URL on demand
+	VideoKeyHD    string // HD quality storage key
+	VideoKeySD    string // SD quality storage key
 	ThumbnailURL  string
 }
 
@@ -36,11 +38,11 @@ func (h *AddEpisodeHandler) Handle(ctx context.Context, cmd AddEpisodeCommand) (
 		return nil, err
 	}
 
-	ep, err := show.NewEpisode(
+	ep, err := show.NewEpisodeWithQuality(
 		s.ID(),
 		cmd.Title, cmd.Description,
 		cmd.SeasonNumber, cmd.EpisodeNumber, cmd.DurationMins,
-		cmd.VideoKey, cmd.ThumbnailURL,
+		cmd.VideoKey, cmd.VideoKeyHD, cmd.VideoKeySD, cmd.ThumbnailURL,
 	)
 	if err != nil {
 		return nil, err

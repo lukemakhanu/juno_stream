@@ -32,6 +32,8 @@ type Episode struct {
 	episodeNumber int
 	durationMins  int
 	videoKey      string        // storage key (not a public URL; streaming service signs it)
+	videoKeyHD    string        // HD quality storage key
+	videoKeySD    string        // SD quality storage key
 	thumbnailURL  string
 	introStart    int           // seconds from start where intro begins (0 = no intro)
 	introEnd      int           // seconds from start where intro ends
@@ -42,6 +44,10 @@ type Episode struct {
 }
 
 func NewEpisode(showID ShowID, title, description string, season, episode, durationMins int, videoKey, thumbnailURL string) (*Episode, error) {
+	return NewEpisodeWithQuality(showID, title, description, season, episode, durationMins, videoKey, "", "", thumbnailURL)
+}
+
+func NewEpisodeWithQuality(showID ShowID, title, description string, season, episode, durationMins int, videoKey, videoKeyHD, videoKeySD, thumbnailURL string) (*Episode, error) {
 	if title == "" {
 		return nil, ErrInvalidTitle
 	}
@@ -55,6 +61,8 @@ func NewEpisode(showID ShowID, title, description string, season, episode, durat
 		episodeNumber: episode,
 		durationMins:  durationMins,
 		videoKey:      videoKey,
+		videoKeyHD:    videoKeyHD,
+		videoKeySD:    videoKeySD,
 		thumbnailURL:  thumbnailURL,
 		status:        EpisodeDraft,
 		createdAt:     now,
@@ -73,6 +81,21 @@ func ReconstituteEpisode(
 	publishedAt *time.Time,
 	createdAt, updatedAt time.Time,
 ) *Episode {
+	return ReconstituteEpisodeWithQuality(id, showID, title, description, season, episodeNum, durationMins,
+		videoKey, "", "", thumbnailURL, introStart, introEnd, status, publishedAt, createdAt, updatedAt)
+}
+
+func ReconstituteEpisodeWithQuality(
+	id EpisodeID,
+	showID ShowID,
+	title, description string,
+	season, episodeNum, durationMins int,
+	videoKey, videoKeyHD, videoKeySD, thumbnailURL string,
+	introStart, introEnd int,
+	status EpisodeStatus,
+	publishedAt *time.Time,
+	createdAt, updatedAt time.Time,
+) *Episode {
 	return &Episode{
 		id:            id,
 		showID:        showID,
@@ -82,6 +105,8 @@ func ReconstituteEpisode(
 		episodeNumber: episodeNum,
 		durationMins:  durationMins,
 		videoKey:      videoKey,
+		videoKeyHD:    videoKeyHD,
+		videoKeySD:    videoKeySD,
 		thumbnailURL:  thumbnailURL,
 		introStart:    introStart,
 		introEnd:      introEnd,
@@ -94,6 +119,11 @@ func ReconstituteEpisode(
 
 // UpdateDetails edits the mutable fields of an episode.
 func (e *Episode) UpdateDetails(title, description string, durationMins int, videoKey, thumbnailURL string) error {
+	return e.UpdateDetailsWithQuality(title, description, durationMins, videoKey, e.videoKeyHD, e.videoKeySD, thumbnailURL)
+}
+
+// UpdateDetailsWithQuality edits the mutable fields of an episode including quality-specific video keys.
+func (e *Episode) UpdateDetailsWithQuality(title, description string, durationMins int, videoKey, videoKeyHD, videoKeySD, thumbnailURL string) error {
 	if title == "" {
 		return ErrInvalidTitle
 	}
@@ -101,6 +131,8 @@ func (e *Episode) UpdateDetails(title, description string, durationMins int, vid
 	e.description = description
 	e.durationMins = durationMins
 	e.videoKey = videoKey
+	e.videoKeyHD = videoKeyHD
+	e.videoKeySD = videoKeySD
 	e.thumbnailURL = thumbnailURL
 	e.updatedAt = time.Now().UTC()
 	return nil
@@ -126,6 +158,8 @@ func (e *Episode) SeasonNumber() int       { return e.seasonNumber }
 func (e *Episode) EpisodeNumber() int      { return e.episodeNumber }
 func (e *Episode) DurationMins() int       { return e.durationMins }
 func (e *Episode) VideoKey() string        { return e.videoKey }
+func (e *Episode) VideoKeyHD() string      { return e.videoKeyHD }
+func (e *Episode) VideoKeySD() string      { return e.videoKeySD }
 func (e *Episode) ThumbnailURL() string    { return e.thumbnailURL }
 func (e *Episode) IntroStart() int         { return e.introStart }
 func (e *Episode) IntroEnd() int           { return e.introEnd }

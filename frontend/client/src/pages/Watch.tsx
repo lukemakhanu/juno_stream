@@ -105,6 +105,19 @@ function VideoPlayer({ episode, saveProgress }: { episode: EpisodeDetail; savePr
   const [activeCaptionLang, setActiveCaptionLang] = useState<string | null>(null)
   const [ccOpen, setCcOpen] = useState(false)
 
+  type Quality = 'auto' | 'hd' | 'sd'
+  const [quality, setQuality] = useState<Quality>('auto')
+
+  const hasHD = !!(episode.StreamURLHD)
+  const hasSD = !!(episode.StreamURLSD)
+  const hasQualityOptions = hasHD || hasSD
+
+  const qualityURL = (q: Quality): string => {
+    if (q === 'hd' && episode.StreamURLHD) return episode.StreamURLHD
+    if (q === 'sd' && episode.StreamURLSD) return episode.StreamURLSD
+    return episode.StreamURL
+  }
+
   const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
   // Auto-hide controls after 3s of inactivity
@@ -245,7 +258,8 @@ function VideoPlayer({ episode, saveProgress }: { episode: EpisodeDetail; savePr
     resetHideTimer()
   }
 
-  const isEmbed = episode.StreamURL.includes('youtube.com') || episode.StreamURL.includes('youtu.be') || episode.StreamURL.includes('vimeo.com')
+  const activeStreamURL = qualityURL(quality)
+  const isEmbed = activeStreamURL.includes('youtube.com') || activeStreamURL.includes('youtu.be') || activeStreamURL.includes('vimeo.com')
 
   return (
     <div
@@ -262,7 +276,7 @@ function VideoPlayer({ episode, saveProgress }: { episode: EpisodeDetail; savePr
       {/* Video / embed */}
       {isEmbed ? (
         <iframe
-          src={toEmbedURL(episode.StreamURL)}
+          src={toEmbedURL(activeStreamURL)}
           style={{ flex: 1, border: 'none', width: '100%' }}
           allowFullScreen
           allow="autoplay; encrypted-media"
@@ -271,7 +285,7 @@ function VideoPlayer({ episode, saveProgress }: { episode: EpisodeDetail; savePr
       ) : (
         <video
           ref={videoRef}
-          src={episode.StreamURL}
+          src={qualityURL(quality)}
           style={{ flex: 1, width: '100%', height: '100%', objectFit: 'contain', background: '#000' }}
           crossOrigin="anonymous"
           onClick={togglePlay}
@@ -318,6 +332,11 @@ function VideoPlayer({ episode, saveProgress }: { episode: EpisodeDetail; savePr
             />
           ))}
         </video>
+      )}
+
+      {/* Watch Party button */}
+      {user && (
+        <WatchPartyButton episodeId={episode.ID} getToken={getToken} navigate={navigate} />
       )}
 
       {/* Skip Intro button */}
@@ -497,6 +516,50 @@ function VideoPlayer({ episode, saveProgress }: { episode: EpisodeDetail; savePr
                 {speed}×
               </button>
 
+              {/* Quality selector */}
+              {hasQualityOptions && !isEmbed && (
+                <div style={{ display: 'flex', alignItems: 'center', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 4, overflow: 'hidden' }}>
+                  {(['auto', 'hd', 'sd'] as Quality[]).map((q, idx) => {
+                    const available = q === 'auto' || (q === 'hd' && hasHD) || (q === 'sd' && hasSD)
+                    if (!available) return null
+                    const active = quality === q
+                    return (
+                      <button
+                        key={q}
+                        onClick={() => {
+                          const v = videoRef.current
+                          if (!v) { setQuality(q); return }
+                          const savedTime = v.currentTime
+                          const wasPlaying = !v.paused
+                          v.pause()
+                          setQuality(q)
+                          // src will update via React re-render; restore position after load
+                          const onLoaded = () => {
+                            v.currentTime = savedTime
+                            if (wasPlaying) v.play().catch(() => {})
+                            v.removeEventListener('loadedmetadata', onLoaded)
+                          }
+                          v.addEventListener('loadedmetadata', onLoaded)
+                        }}
+                        title={q === 'auto' ? 'Auto quality' : q === 'hd' ? 'High Definition' : 'Standard Definition'}
+                        style={{
+                          background: active ? 'rgba(212,175,55,0.2)' : 'none',
+                          border: 'none',
+                          borderLeft: idx > 0 ? '1px solid rgba(255,255,255,0.1)' : 'none',
+                          color: active ? 'var(--gold)' : 'var(--text-secondary)',
+                          fontSize: 11, fontWeight: 700,
+                          padding: '4px 8px', cursor: 'pointer',
+                          letterSpacing: '0.04em', textTransform: 'uppercase',
+                          transition: 'background 0.15s, color 0.15s',
+                        }}
+                      >
+                        {q === 'auto' ? 'Auto' : q.toUpperCase()}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+
               {/* Next episode */}
               {episode.NextEpisodeID && (
                 <button
@@ -609,6 +672,60 @@ const iconBtn: React.CSSProperties = {
 const goldBtn: React.CSSProperties = {
   padding: '11px 28px', background: 'linear-gradient(135deg, var(--gold-light), var(--gold))',
   border: 'none', borderRadius: 6, color: '#0a0a0f', fontSize: 14, fontWeight: 700, cursor: 'pointer',
+}
+
+// ── Watch Party Button ────────────────────────────────────────────────────────
+
+function WatchPartyButton({ episodeId, getToken, navigate }: {
+  episodeId: string
+  getToken: () => Promise<string | null>
+  navigate: (path: string) => void
+}) {
+  const [busy, setBusy] = useState(false)
+
+  const start = async () => {
+    const token = await getToken()
+    if (!token) return
+    setBusy(true)
+    try {
+      const res = await fetch('/v1/party', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ episode_id: episodeId }),
+      })
+      if (!res.ok) throw new Error('failed')
+      const data = await res.json()
+      navigate(`/party/${data.code}`)
+    } catch { setBusy(false) }
+  }
+
+  return (
+    <div style={{ position: 'absolute', top: 18, right: 72, zIndex: 15 }}>
+      <button
+        onClick={start}
+        disabled={busy}
+        title="Start a Watch Party"
+        style={{
+          display: 'flex', alignItems: 'center', gap: 6,
+          padding: '7px 14px',
+          background: 'rgba(10,10,15,0.75)',
+          border: '1px solid rgba(212,175,55,0.4)',
+          borderRadius: 6, color: 'var(--gold)',
+          fontSize: 13, fontWeight: 600, cursor: 'pointer',
+          backdropFilter: 'blur(8px)',
+          transition: 'background 0.15s',
+          opacity: busy ? 0.6 : 1,
+        }}
+        onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'rgba(212,175,55,0.14)' }}
+        onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'rgba(10,10,15,0.75)' }}
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/>
+        </svg>
+        {busy ? 'Starting…' : 'Watch Party'}
+      </button>
+    </div>
+  )
 }
 
 // ── Icons ─────────────────────────────────────────────────────────────────────

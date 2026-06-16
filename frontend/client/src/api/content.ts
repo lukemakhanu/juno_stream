@@ -57,6 +57,8 @@ export interface EpisodeDetail {
   DurationMins: number
   ThumbnailURL: string
   StreamURL: string
+  StreamURLHD: string
+  StreamURLSD: string
   IntroStart: number
   IntroEnd: number
   Status: string
@@ -166,6 +168,10 @@ export const contentApi = {
     return get(`/shows/trending?days=${days}&limit=${limit}`)
   },
 
+  becauseYouWatched(token: string): Promise<{ rows: BecauseYouWatchedRow[] }> {
+    return get('/recommendations/because-you-watched', token)
+  },
+
   getCaptions(episodeId: string): Promise<{ captions: Caption[] }> {
     return get(`/episodes/${episodeId}/captions`)
   },
@@ -205,6 +211,12 @@ export interface WatchlistItem {
   genres: string
   year: number
   age_rating: string
+}
+
+export interface BecauseYouWatchedRow {
+  because_of: string
+  genre: string
+  shows: ShowSummary[]
 }
 
 export interface TrendingShow {

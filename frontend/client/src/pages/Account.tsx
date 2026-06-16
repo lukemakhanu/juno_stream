@@ -262,6 +262,12 @@ export function Account() {
           )}
         </Section>
 
+        {/* Notification preferences */}
+        <NotifyPrefsSection getToken={getToken} />
+
+        {/* 2FA */}
+        <TwoFASection getToken={getToken} />
+
         {/* Family members */}
         {account && (
           <FamilySection
@@ -289,6 +295,171 @@ export function Account() {
         </div>
       </div>
     </div>
+  )
+}
+
+function NotifyPrefsSection({ getToken }: { getToken: () => Promise<string | null> | string | null }) {
+  const [newShows, setNewShows] = useState(true)
+  const [digest, setDigest] = useState(false)
+  const [loaded, setLoaded] = useState(false)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    ;(async () => {
+      const token = await getToken()
+      if (!token) return
+      try {
+        const p = await authApi.getNotifyPrefs(token)
+        setNewShows(p.notify_new_shows)
+        setDigest(p.notify_digest)
+        setLoaded(true)
+      } catch { setLoaded(true) }
+    })()
+  }, [])
+
+  const save = async (ns: boolean, dg: boolean) => {
+    setSaving(true)
+    const token = await getToken()
+    if (token) await authApi.setNotifyPrefs(token, ns, dg).catch(() => {})
+    setSaving(false)
+  }
+
+  const toggle = (field: 'newShows' | 'digest') => {
+    if (field === 'newShows') { const v = !newShows; setNewShows(v); save(v, digest) }
+    else { const v = !digest; setDigest(v); save(newShows, v) }
+  }
+
+  if (!loaded) return null
+
+  return (
+    <Section title="Notifications">
+      <div style={{ background: 'var(--ink-mid)', border: '1px solid var(--ink-border)', borderRadius: 10, overflow: 'hidden' }}>
+        {[
+          { key: 'newShows' as const, label: 'New titles', desc: 'Email me when new shows are published', value: newShows },
+          { key: 'digest' as const, label: 'Weekly digest', desc: 'A weekly roundup of new content', value: digest },
+        ].map((row, i) => (
+          <div key={row.key} style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            padding: '14px 20px', borderTop: i > 0 ? '1px solid var(--ink-border)' : 'none',
+          }}>
+            <div>
+              <p style={{ fontSize: 14, color: 'var(--text-primary)', marginBottom: 2 }}>{row.label}</p>
+              <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>{row.desc}</p>
+            </div>
+            <button
+              onClick={() => !saving && toggle(row.key)}
+              aria-pressed={row.value}
+              style={{
+                width: 44, height: 24, borderRadius: 12, border: 'none', cursor: 'pointer',
+                background: row.value ? 'var(--gold)' : 'var(--ink-lift)',
+                transition: 'background 0.2s', position: 'relative', flexShrink: 0,
+              }}
+            >
+              <span style={{
+                position: 'absolute', top: 3, left: row.value ? 22 : 3, width: 18, height: 18,
+                borderRadius: '50%', background: row.value ? '#0a0a0f' : 'var(--text-muted)',
+                transition: 'left 0.2s',
+              }} />
+            </button>
+          </div>
+        ))}
+      </div>
+    </Section>
+  )
+}
+
+function TwoFASection({ getToken }: { getToken: () => Promise<string | null> | string | null }) {
+  const [enabled, setEnabled] = useState(false)
+  const [otpauth, setOtpauth] = useState('')
+  const [secret, setSecret] = useState('')
+  const [code, setCode] = useState('')
+  const [step, setStep] = useState<'idle' | 'setup' | 'done'>('idle')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const startSetup = async () => {
+    setBusy(true); setErr('')
+    const token = await getToken()
+    if (!token) { setBusy(false); return }
+    try {
+      const res = await authApi.totpSetup(token)
+      setSecret(res.secret)
+      setOtpauth(res.otpauth)
+      setStep('setup')
+    } catch { setErr('Could not start setup') }
+    setBusy(false)
+  }
+
+  const verify = async () => {
+    setBusy(true); setErr('')
+    const token = await getToken()
+    if (!token) { setBusy(false); return }
+    try {
+      await authApi.totpVerify(token, code.trim())
+      setEnabled(true); setStep('done')
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : 'Invalid code')
+    }
+    setBusy(false)
+  }
+
+  const disable = async () => {
+    if (!confirm('Disable two-factor authentication?')) return
+    setBusy(true)
+    const token = await getToken()
+    if (token) await authApi.totpDisable(token).catch(() => {})
+    setEnabled(false); setStep('idle'); setSecret(''); setOtpauth(''); setCode('')
+    setBusy(false)
+  }
+
+  return (
+    <Section title="Two-factor authentication">
+      <div style={{ background: 'var(--ink-mid)', border: '1px solid var(--ink-border)', borderRadius: 10, padding: '16px 20px' }}>
+        {enabled || step === 'done' ? (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div>
+              <p style={{ fontSize: 14, color: '#81c784', marginBottom: 2, fontWeight: 600 }}>2FA enabled</p>
+              <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>Your account is protected with an authenticator app.</p>
+            </div>
+            <button onClick={disable} disabled={busy} style={ghostBtnStyle}>Disable</button>
+          </div>
+        ) : step === 'setup' ? (
+          <div>
+            <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 12 }}>
+              Scan this code in your authenticator app (Google Authenticator, Authy, etc.), then enter the 6-digit code to confirm.
+            </p>
+            <div style={{ background: 'white', display: 'inline-block', padding: 8, borderRadius: 8, marginBottom: 12 }}>
+              <img src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(otpauth)}`} alt="QR code" width={160} height={160} />
+            </div>
+            <p style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 12, fontFamily: 'monospace', letterSpacing: '0.05em' }}>
+              Manual key: {secret}
+            </p>
+            {err && <p style={{ fontSize: 12, color: '#e57373', marginBottom: 8 }}>{err}</p>}
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input
+                value={code}
+                onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="6-digit code"
+                maxLength={6}
+                style={{ ...inputStyle, width: 140 }}
+              />
+              <button onClick={verify} disabled={busy || code.length < 6} style={primaryBtnStyle}>
+                {busy ? 'Verifying…' : 'Confirm'}
+              </button>
+              <button onClick={() => { setStep('idle'); setErr('') }} style={ghostBtnStyle}>Cancel</button>
+            </div>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div>
+              <p style={{ fontSize: 14, color: 'var(--text-primary)', marginBottom: 2 }}>Authenticator app</p>
+              <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>Add an extra layer of security to your account.</p>
+            </div>
+            <button onClick={startSetup} disabled={busy} style={primaryBtnStyle}>{busy ? '…' : 'Set up'}</button>
+          </div>
+        )}
+      </div>
+    </Section>
   )
 }
 

@@ -3,6 +3,127 @@ import { contentApi, type AnalyticsStats } from '../../api/content'
 
 const ADMIN_KEY = 'juno-admin-dev'
 
+// ── Broadcast section ────────────────────────────────────────────────────────
+
+function BroadcastSection() {
+  const [title, setTitle] = useState('')
+  const [message, setMessage] = useState('')
+  const [sending, setSending] = useState(false)
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null)
+
+  const handleSend = async () => {
+    if (!title.trim() || !message.trim()) return
+    setSending(true)
+    setFeedback(null)
+    try {
+      const res = await fetch('/v1/admin/broadcast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Key': ADMIN_KEY },
+        body: JSON.stringify({ title: title.trim(), message: message.trim() }),
+      })
+      if (res.ok) {
+        setFeedback({ ok: true, text: 'Broadcast sent to all connected users.' })
+        setTitle('')
+        setMessage('')
+      } else {
+        const data = await res.json().catch(() => ({}))
+        setFeedback({ ok: false, text: data.error ?? `Failed (HTTP ${res.status})` })
+      }
+    } catch {
+      setFeedback({ ok: false, text: 'Network error — could not reach service.' })
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <div style={{
+      background: 'var(--ink-mid)', border: '1px solid var(--ink-border)',
+      borderRadius: 10, padding: '24px 28px', marginTop: 40,
+    }}>
+      <h2 className="serif" style={{ fontSize: 18, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 6 }}>
+        Broadcast Notification
+      </h2>
+      <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 20 }}>
+        ⚠ This will appear as a notification bell alert for all connected users.
+      </p>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 560 }}>
+        <div>
+          <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', letterSpacing: '0.07em', textTransform: 'uppercase', marginBottom: 6 }}>
+            Title <span style={{ color: '#ef4444' }}>*</span>
+          </label>
+          <input
+            type="text"
+            value={title}
+            onChange={e => setTitle(e.target.value)}
+            placeholder="Notification title…"
+            maxLength={100}
+            style={{
+              width: '100%', padding: '9px 12px',
+              background: 'var(--ink-lift)', border: '1px solid var(--ink-border)',
+              borderRadius: 8, color: 'var(--text-primary)', fontSize: 13,
+              outline: 'none', boxSizing: 'border-box',
+            }}
+            onFocus={e => (e.target.style.borderColor = 'var(--accent)')}
+            onBlur={e => (e.target.style.borderColor = 'var(--ink-border)')}
+          />
+        </div>
+
+        <div>
+          <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', letterSpacing: '0.07em', textTransform: 'uppercase', marginBottom: 6 }}>
+            Message <span style={{ color: '#ef4444' }}>*</span>
+          </label>
+          <textarea
+            value={message}
+            onChange={e => setMessage(e.target.value)}
+            placeholder="Notification message…"
+            rows={4}
+            maxLength={500}
+            style={{
+              width: '100%', padding: '9px 12px',
+              background: 'var(--ink-lift)', border: '1px solid var(--ink-border)',
+              borderRadius: 8, color: 'var(--text-primary)', fontSize: 13,
+              outline: 'none', boxSizing: 'border-box', resize: 'vertical',
+              fontFamily: 'inherit',
+            }}
+            onFocus={e => (e.target.style.borderColor = 'var(--accent)')}
+            onBlur={e => (e.target.style.borderColor = 'var(--ink-border)')}
+          />
+        </div>
+
+        {feedback && (
+          <div style={{
+            padding: '10px 14px', borderRadius: 8, fontSize: 13,
+            background: feedback.ok ? 'rgba(34,197,94,0.08)' : 'rgba(239,68,68,0.08)',
+            border: `1px solid ${feedback.ok ? 'rgba(34,197,94,0.25)' : 'rgba(239,68,68,0.25)'}`,
+            color: feedback.ok ? '#22c55e' : '#ef4444',
+          }}>
+            {feedback.text}
+          </div>
+        )}
+
+        <div>
+          <button
+            onClick={handleSend}
+            disabled={sending || !title.trim() || !message.trim()}
+            style={{
+              padding: '10px 24px',
+              background: sending || !title.trim() || !message.trim() ? 'rgba(212,175,55,0.3)' : 'var(--gold)',
+              border: 'none', borderRadius: 8,
+              color: sending || !title.trim() || !message.trim() ? 'rgba(0,0,0,0.5)' : '#000',
+              fontSize: 13, fontWeight: 700, cursor: sending || !title.trim() || !message.trim() ? 'default' : 'pointer',
+              transition: 'background 0.15s',
+            }}
+          >
+            {sending ? 'Sending…' : 'Send to all users'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function AdminOverview() {
   const [stats, setStats] = useState<AnalyticsStats | null>(null)
   const [loading, setLoading] = useState(true)
@@ -78,6 +199,8 @@ export function AdminOverview() {
           </div>
         </div>
       )}
+
+      <BroadcastSection />
     </div>
   )
 }

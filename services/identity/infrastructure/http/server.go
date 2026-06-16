@@ -10,10 +10,13 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/pquerna/otp/totp"
 
 	"github.com/lukemakhanu/juno_stream/services/identity/application/command"
 	"github.com/lukemakhanu/juno_stream/services/identity/application/query"
+	"github.com/lukemakhanu/juno_stream/services/identity/domain/session"
 	domainuser "github.com/lukemakhanu/juno_stream/services/identity/domain/user"
+	"github.com/lukemakhanu/juno_stream/services/identity/infrastructure/email"
 	"github.com/lukemakhanu/juno_stream/services/identity/infrastructure/postgres"
 	"github.com/lukemakhanu/juno_stream/services/identity/infrastructure/token"
 )
@@ -21,38 +24,40 @@ import (
 const refreshCookie = "juno_refresh"
 
 type Server struct {
-	router          chi.Router
-	register        *command.RegisterUserHandler
-	login           *command.LoginUserHandler
-	refresh         *command.RefreshTokenHandler
-	logout          *command.LogoutUserHandler
-	profile         *query.GetUserProfileHandler
-	lookupUser      *query.LookupUserHandler
-	forgotPassword  *command.ForgotPasswordHandler
-	resetPassword   *command.ResetPasswordHandler
-	updateProfile   *command.UpdateProfileHandler
-	changePassword  *command.ChangePasswordHandler
-	appURL          string
-	jwt             *token.JWTService
-	adminKey        string
-	userRepo        *postgres.UserRepository
+	router         chi.Router
+	register       *command.RegisterUserHandler
+	login          *command.LoginUserHandler
+	refresh        *command.RefreshTokenHandler
+	logout         *command.LogoutUserHandler
+	profile        *query.GetUserProfileHandler
+	lookupUser     *query.LookupUserHandler
+	forgotPassword *command.ForgotPasswordHandler
+	resetPassword  *command.ResetPasswordHandler
+	updateProfile  *command.UpdateProfileHandler
+	changePassword *command.ChangePasswordHandler
+	appURL         string
+	jwt            *token.JWTService
+	adminKey       string
+	userRepo       *postgres.UserRepository
+	mailer         email.Mailer
 }
 
 func NewServer(
-	register        *command.RegisterUserHandler,
-	login           *command.LoginUserHandler,
-	refresh         *command.RefreshTokenHandler,
-	logout          *command.LogoutUserHandler,
-	profile         *query.GetUserProfileHandler,
-	lookupUser      *query.LookupUserHandler,
-	forgotPassword  *command.ForgotPasswordHandler,
-	resetPassword   *command.ResetPasswordHandler,
-	updateProfile   *command.UpdateProfileHandler,
-	changePassword  *command.ChangePasswordHandler,
-	appURL          string,
-	jwt             *token.JWTService,
-	adminKey        string,
-	userRepo        *postgres.UserRepository,
+	register       *command.RegisterUserHandler,
+	login          *command.LoginUserHandler,
+	refresh        *command.RefreshTokenHandler,
+	logout         *command.LogoutUserHandler,
+	profile        *query.GetUserProfileHandler,
+	lookupUser     *query.LookupUserHandler,
+	forgotPassword *command.ForgotPasswordHandler,
+	resetPassword  *command.ResetPasswordHandler,
+	updateProfile  *command.UpdateProfileHandler,
+	changePassword *command.ChangePasswordHandler,
+	appURL         string,
+	jwt            *token.JWTService,
+	adminKey       string,
+	userRepo       *postgres.UserRepository,
+	mailer         email.Mailer,
 ) *Server {
 	s := &Server{
 		register:       register,
@@ -69,6 +74,7 @@ func NewServer(
 		jwt:            jwt,
 		adminKey:       adminKey,
 		userRepo:       userRepo,
+		mailer:         mailer,
 	}
 	s.routes()
 	return s
@@ -83,9 +89,6 @@ func (s *Server) routes() {
 	r.Use(middleware.Recoverer)
 	r.Use(corsMiddleware)
 
-	// Auth write endpoints — rate-limited to prevent brute-force and abuse.
-	// login/register/reset: 10 req/min per IP (burst 5)
-	// forgot-password:      3 req/min per IP (burst 2) — prevents email spam
 	authRL   := RateLimit(10.0/60, 5)
 	forgotRL := RateLimit(3.0/60, 2)
 
@@ -100,9 +103,20 @@ func (s *Server) routes() {
 	r.With(forgotRL).Post("/auth/forgot-password", s.handleForgotPassword)
 	r.With(authRL).Post("/auth/reset-password", s.handleResetPassword)
 
-	// Admin user management
+	// Notification preferences
+	r.Get("/auth/me/notify-prefs", s.handleGetNotifyPrefs)
+	r.Put("/auth/me/notify-prefs", s.handleSetNotifyPrefs)
+
+	// 2FA TOTP
+	r.Post("/auth/me/totp/setup", s.handleTOTPSetup)
+	r.Post("/auth/me/totp/verify", s.handleTOTPVerify)
+	r.Delete("/auth/me/totp", s.handleTOTPDisable)
+
+	// Admin
 	r.With(s.requireAdminKey).Get("/auth/admin/users", s.handleAdminListUsers)
+	r.With(s.requireAdminKey).Get("/auth/admin/users/{userID}", s.handleAdminGetUser)
 	r.With(s.requireAdminKey).Put("/auth/admin/users/{userID}/status", s.handleAdminSetUserStatus)
+	r.With(s.requireAdminKey).Get("/auth/admin/reports", s.handleAdminUserReports)
 
 	s.router = r
 }
@@ -117,11 +131,13 @@ func (s *Server) requireAdminKey(next http.Handler) http.Handler {
 	})
 }
 
+// ── Admin ─────────────────────────────────────────────────────────────────────
+
 func (s *Server) handleAdminListUsers(w http.ResponseWriter, r *http.Request) {
-	limit := 50
+	limit := 25
 	offset := 0
 	if v := r.URL.Query().Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 200 {
 			limit = n
 		}
 	}
@@ -130,12 +146,25 @@ func (s *Server) handleAdminListUsers(w http.ResponseWriter, r *http.Request) {
 			offset = n
 		}
 	}
-	users, err := s.userRepo.ListAll(r.Context(), limit, offset)
+	q := r.URL.Query().Get("q")
+	var users []*domainuser.User
+	var total int
+	var err error
+	if q != "" {
+		users, err = s.userRepo.Search(r.Context(), q, limit, offset)
+		if err == nil {
+			total, err = s.userRepo.CountSearch(r.Context(), q)
+		}
+	} else {
+		users, err = s.userRepo.ListAll(r.Context(), limit, offset)
+		if err == nil {
+			total, err = s.userRepo.CountAll(r.Context())
+		}
+	}
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
 		return
 	}
-	total, _ := s.userRepo.CountAll(r.Context())
 	type userRow struct {
 		ID        string `json:"id"`
 		Email     string `json:"email"`
@@ -158,8 +187,29 @@ func (s *Server) handleAdminListUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"users": out, "total": total})
 }
 
+func (s *Server) handleAdminGetUser(w http.ResponseWriter, r *http.Request) {
+	uid, err := domainuser.UserIDFrom(chi.URLParam(r, "userID"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errBody("invalid user id"))
+		return
+	}
+	u, err := s.userRepo.FindByID(r.Context(), uid)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, errBody("user not found"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":         u.ID().String(),
+		"email":      u.Email().String(),
+		"first_name": u.FirstName(),
+		"last_name":  u.LastName(),
+		"status":     string(u.Status()),
+		"created_at": u.CreatedAt().Format(time.RFC3339),
+		"updated_at": u.UpdatedAt().Format(time.RFC3339),
+	})
+}
+
 func (s *Server) handleAdminSetUserStatus(w http.ResponseWriter, r *http.Request) {
-	userID := chi.URLParam(r, "userID")
 	var body struct {
 		Status string `json:"status"`
 	}
@@ -172,7 +222,7 @@ func (s *Server) handleAdminSetUserStatus(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusUnprocessableEntity, errBody("status must be 'active' or 'suspended'"))
 		return
 	}
-	uid, err := domainuser.UserIDFrom(userID)
+	uid, err := domainuser.UserIDFrom(chi.URLParam(r, "userID"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, errBody("invalid user id"))
 		return
@@ -184,7 +234,47 @@ func (s *Server) handleAdminSetUserStatus(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ── Handlers ──────────────────────────────────────────────────────────────────
+func (s *Server) handleAdminUserReports(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().UTC()
+	from := now.AddDate(0, -1, 0)
+	to := now.Add(24 * time.Hour)
+	if v := r.URL.Query().Get("from"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			from = t
+		} else if t, err := time.Parse("2006-01-02", v); err == nil {
+			from = t
+		}
+	}
+	if v := r.URL.Query().Get("to"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			to = t
+		} else if t, err := time.Parse("2006-01-02", v); err == nil {
+			to = t.Add(24 * time.Hour)
+		}
+	}
+	rep, err := s.userRepo.GetReport(r.Context(), from, to)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
+		return
+	}
+	type dailyPoint struct {
+		Day   string `json:"day"`
+		Value int64  `json:"value"`
+	}
+	regsByDay := make([]dailyPoint, 0, len(rep.RegsByDay))
+	for _, d := range rep.RegsByDay {
+		regsByDay = append(regsByDay, dailyPoint{d.Day, d.Value})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"total_users":          rep.TotalUsers,
+		"active_users":         rep.ActiveUsers,
+		"suspended_users":      rep.SuspendedUsers,
+		"new_users_in_period":  rep.NewUsersInPeriod,
+		"registrations_by_day": regsByDay,
+	})
+}
+
+// ── Auth handlers ─────────────────────────────────────────────────────────────
 
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	var body struct {
@@ -207,6 +297,9 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if s.mailer != nil {
+		go func() { _ = s.mailer.SendWelcome(body.Email, body.FirstName) }()
+	}
 	writeJSON(w, http.StatusCreated, map[string]string{"user_id": result.UserID})
 }
 
@@ -227,7 +320,6 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-
 	setRefreshCookie(w, result.RefreshToken)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"access_token": result.AccessToken,
@@ -241,9 +333,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, errBody("missing refresh token"))
 		return
 	}
-	result, err := s.refresh.Handle(r.Context(), command.RefreshTokenCommand{
-		RefreshToken: refreshToken,
-	})
+	result, err := s.refresh.Handle(r.Context(), command.RefreshTokenCommand{RefreshToken: refreshToken})
 	if err != nil {
 		writeError(w, err)
 		return
@@ -324,18 +414,12 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Email string `json:"email"`
-	}
+	var body struct{ Email string `json:"email"` }
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, errBody("invalid request body"))
 		return
 	}
-	_ = s.forgotPassword.Handle(r.Context(), command.ForgotPasswordCommand{
-		Email:  body.Email,
-		AppURL: s.appURL,
-	})
-	// Always 204 — never reveal whether the email exists
+	_ = s.forgotPassword.Handle(r.Context(), command.ForgotPasswordCommand{Email: body.Email, AppURL: s.appURL})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -349,8 +433,7 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.resetPassword.Handle(r.Context(), command.ResetPasswordCommand{
-		Token:    body.Token,
-		Password: body.Password,
+		Token: body.Token, Password: body.Password,
 	}); err != nil {
 		writeJSON(w, http.StatusUnprocessableEntity, errBody(err.Error()))
 		return
@@ -375,6 +458,101 @@ func (s *Server) handleLookupUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+// ── Notification preferences ──────────────────────────────────────────────────
+
+func (s *Server) handleGetNotifyPrefs(w http.ResponseWriter, r *http.Request) {
+	userID := bearerUserID(r, s.jwt)
+	if userID == "" {
+		writeJSON(w, http.StatusUnauthorized, errBody("unauthorized"))
+		return
+	}
+	prefs, err := s.userRepo.GetNotifyPrefs(r.Context(), userID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
+		return
+	}
+	writeJSON(w, http.StatusOK, prefs)
+}
+
+func (s *Server) handleSetNotifyPrefs(w http.ResponseWriter, r *http.Request) {
+	userID := bearerUserID(r, s.jwt)
+	if userID == "" {
+		writeJSON(w, http.StatusUnauthorized, errBody("unauthorized"))
+		return
+	}
+	var body struct {
+		NewShows bool `json:"notify_new_shows"`
+		Digest   bool `json:"notify_digest"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, errBody("invalid request body"))
+		return
+	}
+	if err := s.userRepo.SetNotifyPrefs(r.Context(), userID, body.NewShows, body.Digest); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ── 2FA TOTP ──────────────────────────────────────────────────────────────────
+
+func (s *Server) handleTOTPSetup(w http.ResponseWriter, r *http.Request) {
+	userID := bearerUserID(r, s.jwt)
+	if userID == "" {
+		writeJSON(w, http.StatusUnauthorized, errBody("unauthorized"))
+		return
+	}
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: "Juno Stage", AccountName: userID})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("could not generate TOTP"))
+		return
+	}
+	if err := s.userRepo.SetTOTPSecret(r.Context(), userID, key.Secret()); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"secret": key.Secret(), "otpauth": key.URL()})
+}
+
+func (s *Server) handleTOTPVerify(w http.ResponseWriter, r *http.Request) {
+	userID := bearerUserID(r, s.jwt)
+	if userID == "" {
+		writeJSON(w, http.StatusUnauthorized, errBody("unauthorized"))
+		return
+	}
+	var body struct{ Code string `json:"code"` }
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, errBody("invalid request body"))
+		return
+	}
+	state, err := s.userRepo.GetTOTP(r.Context(), userID)
+	if err != nil || state.Secret == "" {
+		writeJSON(w, http.StatusBadRequest, errBody("2FA not set up"))
+		return
+	}
+	if !totp.Validate(body.Code, state.Secret) {
+		writeJSON(w, http.StatusUnprocessableEntity, errBody("invalid code"))
+		return
+	}
+	if err := s.userRepo.SetTOTPEnabled(r.Context(), userID, true); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"enabled": true})
+}
+
+func (s *Server) handleTOTPDisable(w http.ResponseWriter, r *http.Request) {
+	userID := bearerUserID(r, s.jwt)
+	if userID == "" {
+		writeJSON(w, http.StatusUnauthorized, errBody("unauthorized"))
+		return
+	}
+	_ = s.userRepo.SetTOTPEnabled(r.Context(), userID, false)
+	_ = s.userRepo.SetTOTPSecret(r.Context(), userID, "")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -402,27 +580,20 @@ func setRefreshCookie(w http.ResponseWriter, token string) {
 		Value:    token,
 		Path:     "/auth",
 		HttpOnly: true,
-		Secure:   false, // set to true in production (HTTPS)
+		Secure:   false,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int((30 * 24 * time.Hour).Seconds()),
 	})
 }
 
 func clearRefreshCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     refreshCookie,
-		Value:    "",
-		Path:     "/auth",
-		HttpOnly: true,
-		MaxAge:   -1,
-	})
+	http.SetCookie(w, &http.Cookie{Name: refreshCookie, Value: "", Path: "/auth", HttpOnly: true, MaxAge: -1})
 }
 
 func refreshTokenFromRequest(r *http.Request) string {
 	if c, err := r.Cookie(refreshCookie); err == nil {
 		return c.Value
 	}
-	// fallback: body field
 	var body struct{ RefreshToken string `json:"refresh_token"` }
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	return body.RefreshToken
@@ -454,6 +625,8 @@ func writeError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, errBody("email already registered"))
 	case errors.Is(err, domainuser.ErrInvalidCredentials), errors.Is(err, domainuser.ErrUserNotActive):
 		writeJSON(w, http.StatusUnauthorized, errBody("invalid email or password"))
+	case errors.Is(err, session.ErrNotFound):
+		writeJSON(w, http.StatusUnauthorized, errBody("session expired"))
 	case errors.Is(err, domainuser.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, errBody("not found"))
 	case errors.Is(err, domainuser.ErrInvalidEmail):

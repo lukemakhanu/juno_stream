@@ -126,7 +126,7 @@ func main() {
 	// ── HTTP ──────────────────────────────────────────────────────────────────
 	httpSrv := &http.Server{
 		Addr:         ":" + cfg.HTTPPort,
-		Handler:      identityhttp.NewServer(registerHandler, loginHandler, refreshHandler, logoutHandler, getProfileHandler, lookupUserHandler, forgotPasswordHandler, resetPasswordHandler, updateProfileHandler, changePasswordHandler, appURL, jwtSvc, cfg.AdminKey, userRepo).Handler(),
+		Handler:      identityhttp.NewServer(registerHandler, loginHandler, refreshHandler, logoutHandler, getProfileHandler, lookupUserHandler, forgotPasswordHandler, resetPasswordHandler, updateProfileHandler, changePasswordHandler, appURL, jwtSvc, cfg.AdminKey, userRepo, mailer).Handler(),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 30 * time.Second,
 	}

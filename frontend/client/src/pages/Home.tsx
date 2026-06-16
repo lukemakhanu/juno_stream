@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { contentApi, type ShowSummary, type ProgressItem, type WatchlistItem, type TrendingShow } from '../api/content'
+import { contentApi, type ShowSummary, type ProgressItem, type WatchlistItem, type TrendingShow, type BecauseYouWatchedRow } from '../api/content'
 import { HeroSpotlight } from '../components/HeroSpotlight'
 import { ShowCarousel } from '../components/ShowCarousel'
 import { useAuth } from '../context/AuthContext'
@@ -15,6 +15,7 @@ export function Home() {
   const [continueWatching, setContinueWatching] = useState<ProgressItem[]>([])
   const [myList, setMyList] = useState<WatchlistItem[]>([])
   const [trending, setTrending] = useState<TrendingShow[]>([])
+  const [becauseRows, setBecauseRows] = useState<BecauseYouWatchedRow[]>([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -42,13 +43,15 @@ export function Home() {
           await Promise.allSettled([
             contentApi.listProgress(token)
               .then(res => {
-                // Only show in-progress episodes (5–94%) — exclude zero-progress and completed
                 const inProgress = (res.items ?? []).filter(i => i.ProgressPct >= 5 && i.ProgressPct < 95)
                 setContinueWatching(inProgress)
               })
               .catch(() => {}),
             contentApi.watchlistList(token)
               .then(res => setMyList(res.items ?? []))
+              .catch(() => {}),
+            contentApi.becauseYouWatched(token)
+              .then(res => setBecauseRows(res.rows ?? []))
               .catch(() => {}),
           ])
         }
@@ -113,6 +116,14 @@ export function Home() {
 
         {Object.entries(genreShows).map(([genre, shows]) => (
           <ShowCarousel key={genre} title={genre} shows={shows} />
+        ))}
+
+        {becauseRows.map(row => (
+          <ShowCarousel
+            key={row.because_of + row.genre}
+            title={`Because you watched ${row.because_of}`}
+            shows={row.shows}
+          />
         ))}
       </div>
     </div>

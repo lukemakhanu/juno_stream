@@ -41,6 +41,8 @@ func main() {
 	subRepo     := postgres.NewSubscriptionRepository(pool)
 	planRepo    := postgres.NewPlanRepository(pool)
 	mpesaRepo   := postgres.NewMpesaRepository(pool)
+	paymentRepo   := postgres.NewPaymentRepository(pool)
+	analyticsRepo := postgres.NewAnalyticsRepository(pool)
 
 	mpesaClient  := mpesainfra.NewClient(cfg.MpesaConsumerKey, cfg.MpesaConsumerSecret, cfg.MpesaBusinessShortCode, cfg.MpesaPasskey, cfg.MpesaCallbackURL, mpesainfra.Env(cfg.MpesaEnv))
 	mpesaAdapter := mpesainfra.NewAdapter(mpesaClient)
@@ -78,11 +80,17 @@ func main() {
 
 	mpesaHTTP := httphandler.NewMpesaHandler(initiateMpesaCmd, mpesaCallbackCmd)
 
+	adminKey := os.Getenv("ADMIN_KEY")
+	if adminKey == "" {
+		adminKey = "juno-admin-dev"
+	}
+
 	apiSrv := httphandler.NewServer(
 		cfg.HTTPPort,
 		createAccountCmd, addMemberCmd, removeMemberCmd,
 		checkout, cancelSubCmd,
 		getAccountQuery, listPlansQuery,
+		paymentRepo, analyticsRepo, adminKey,
 		jwtSvc,
 	)
 

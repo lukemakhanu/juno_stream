@@ -17,6 +17,8 @@ import (
 // Mailer sends transactional emails.
 type Mailer interface {
 	SendPasswordReset(toEmail, firstName, resetURL string) error
+	SendWelcome(toEmail, firstName string) error
+	SendNewShow(toEmail, firstName, showTitle, posterURL string) error
 }
 
 // Config holds SMTP connection details read from environment variables.
@@ -57,12 +59,111 @@ func (m *SMTPMailer) SendPasswordReset(toEmail, firstName, resetURL string) erro
 	return smtp.SendMail(addr, auth, extractAddress(m.cfg.From), []string{toEmail}, msg)
 }
 
+func (m *SMTPMailer) SendWelcome(toEmail, firstName string) error {
+	subject := "Welcome to Juno Stage"
+	plain := fmt.Sprintf("Hi %s,\n\nYour account is ready. Start watching now.\n\n— The Juno Stage Team\n", firstName)
+	html := fmt.Sprintf(`<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8" /><title>Welcome to Juno Stage</title></head>
+<body style="margin:0;padding:0;background:#0a0a0f;font-family:'Georgia',serif;">
+  <table width="100%%" cellpadding="0" cellspacing="0" style="background:#0a0a0f;padding:40px 0;">
+    <tr><td align="center">
+      <table width="560" cellpadding="0" cellspacing="0" style="background:#111118;border:1px solid #2a2a3a;border-radius:12px;overflow:hidden;max-width:560px;width:100%%;">
+        <tr>
+          <td style="background:linear-gradient(135deg,#1a1a2e,#0f0f1a);padding:32px 40px;text-align:center;border-bottom:1px solid rgba(212,175,55,0.2);">
+            <span style="font-size:22px;font-weight:700;letter-spacing:0.08em;color:#d4af37;">JUNO ✦ STAGE</span>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:40px;">
+            <h1 style="margin:0 0 16px;font-size:24px;font-weight:700;color:#f4f0e8;">Hi %s,</h1>
+            <p style="margin:0 0 24px;font-size:15px;color:#a0a0b8;line-height:1.7;">
+              Your account is ready. Start watching now.
+            </p>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:20px 40px;border-top:1px solid #1e1e2e;text-align:center;">
+            <p style="margin:0;font-size:12px;color:#404058;">© %d Juno Stage. Theatre, streamed.</p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`, firstName, time.Now().Year())
+
+	msg := buildMIME(m.cfg.From, toEmail, subject, plain, html)
+	addr := m.cfg.Host + ":" + m.cfg.Port
+	auth := smtp.PlainAuth("", m.cfg.User, m.cfg.Password, m.cfg.Host)
+	return smtp.SendMail(addr, auth, extractAddress(m.cfg.From), []string{toEmail}, msg)
+}
+
+func (m *SMTPMailer) SendNewShow(toEmail, firstName, showTitle, posterURL string) error {
+	subject := "New on Juno Stage: " + showTitle
+	plain := fmt.Sprintf("Hi %s,\n\n%s is now available on Juno Stage. Start watching now.\n\n— The Juno Stage Team\n", firstName, showTitle)
+	html := fmt.Sprintf(`<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8" /><title>New on Juno Stage</title></head>
+<body style="margin:0;padding:0;background:#0a0a0f;font-family:'Georgia',serif;">
+  <table width="100%%" cellpadding="0" cellspacing="0" style="background:#0a0a0f;padding:40px 0;">
+    <tr><td align="center">
+      <table width="560" cellpadding="0" cellspacing="0" style="background:#111118;border:1px solid #2a2a3a;border-radius:12px;overflow:hidden;max-width:560px;width:100%%;">
+        <tr>
+          <td style="background:linear-gradient(135deg,#1a1a2e,#0f0f1a);padding:32px 40px;text-align:center;border-bottom:1px solid rgba(212,175,55,0.2);">
+            <span style="font-size:22px;font-weight:700;letter-spacing:0.08em;color:#d4af37;">JUNO ✦ STAGE</span>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:40px;">
+            <h1 style="margin:0 0 16px;font-size:24px;font-weight:700;color:#f4f0e8;">Hi %s,</h1>
+            <p style="margin:0 0 16px;font-size:15px;color:#a0a0b8;line-height:1.7;">
+              <strong style="color:#f4f0e8;">%s</strong> is now available on Juno Stage.
+            </p>
+            %s
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:20px 40px;border-top:1px solid #1e1e2e;text-align:center;">
+            <p style="margin:0;font-size:12px;color:#404058;">© %d Juno Stage. Theatre, streamed.</p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`,
+		firstName, showTitle,
+		func() string {
+			if posterURL != "" {
+				return fmt.Sprintf(`<img src="%s" alt="%s" style="width:100%%;max-width:200px;border-radius:6px;display:block;margin:0 0 24px;" />`, posterURL, showTitle)
+			}
+			return ""
+		}(),
+		time.Now().Year())
+
+	msg := buildMIME(m.cfg.From, toEmail, subject, plain, html)
+	addr := m.cfg.Host + ":" + m.cfg.Port
+	auth := smtp.PlainAuth("", m.cfg.User, m.cfg.Password, m.cfg.Host)
+	return smtp.SendMail(addr, auth, extractAddress(m.cfg.From), []string{toEmail}, msg)
+}
+
 // ── Console mailer (dev / unconfigured) ──────────────────────────────────────
 
 type ConsoleMailer struct{}
 
 func (m *ConsoleMailer) SendPasswordReset(toEmail, firstName, resetURL string) error {
 	log.Printf("[PASSWORD RESET] to=%s name=%s url=%s", toEmail, firstName, resetURL)
+	return nil
+}
+
+func (m *ConsoleMailer) SendWelcome(toEmail, firstName string) error {
+	log.Printf("[email] welcome → %s", toEmail)
+	return nil
+}
+
+func (m *ConsoleMailer) SendNewShow(toEmail, firstName, showTitle, posterURL string) error {
+	log.Printf("[email] new_show → %s title=%q", toEmail, showTitle)
 	return nil
 }
 

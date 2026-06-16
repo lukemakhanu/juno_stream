@@ -72,6 +72,36 @@ export const authApi = {
     })
     if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error((d as { error?: string }).error ?? 'Password change failed') }
   },
+  async getNotifyPrefs(token: string): Promise<{ notify_new_shows: boolean; notify_digest: boolean }> {
+    const res = await fetch(`${BASE}/me/notify-prefs`, { headers: { Authorization: `Bearer ${token}` } })
+    return res.json()
+  },
+  async setNotifyPrefs(token: string, newShows: boolean, digest: boolean): Promise<void> {
+    await fetch(`${BASE}/me/notify-prefs`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ notify_new_shows: newShows, notify_digest: digest }),
+    })
+  },
+  async totpSetup(token: string): Promise<{ secret: string; otpauth: string }> {
+    const res = await fetch(`${BASE}/me/totp/setup`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}` },
+    })
+    return res.json()
+  },
+  async totpVerify(token: string, code: string): Promise<{ enabled: boolean }> {
+    const res = await fetch(`${BASE}/me/totp/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ code }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error ?? 'Invalid code')
+    return data
+  },
+  async totpDisable(token: string): Promise<void> {
+    await fetch(`${BASE}/me/totp`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
+  },
   async lookupUser(email: string, accessToken: string): Promise<{ UserID: string; FirstName: string; LastName: string }> {
     const res = await fetch(`${BASE}/users/lookup?email=${encodeURIComponent(email)}`, {
       headers: { Authorization: `Bearer ${accessToken}` },

@@ -280,15 +280,16 @@ func NewEpisodeRepository(pool *pgxpool.Pool) *EpisodeRepository {
 const insertEpisode = `
 INSERT INTO episodes
   (id,show_id,title,description,season_number,episode_number,duration_mins,
-   video_key,thumbnail_url,intro_start,intro_end,status,published_at,created_at,updated_at)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`
+   video_key,video_key_hd,video_key_sd,thumbnail_url,intro_start,intro_end,status,published_at,created_at,updated_at)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`
 
 func (r *EpisodeRepository) Save(ctx context.Context, e *show.Episode) error {
 	_, err := r.pool.Exec(ctx, insertEpisode,
 		e.ID().String(), e.ShowID().String(),
 		e.Title(), e.Description(),
 		e.SeasonNumber(), e.EpisodeNumber(), e.DurationMins(),
-		e.VideoKey(), e.ThumbnailURL(), e.IntroStart(), e.IntroEnd(),
+		e.VideoKey(), e.VideoKeyHD(), e.VideoKeySD(),
+		e.ThumbnailURL(), e.IntroStart(), e.IntroEnd(),
 		string(e.Status()), e.PublishedAt(),
 		e.CreatedAt(), e.UpdatedAt(),
 	)
@@ -297,14 +298,14 @@ func (r *EpisodeRepository) Save(ctx context.Context, e *show.Episode) error {
 
 const updateEpisode = `
 UPDATE episodes
-SET title=$1,description=$2,video_key=$3,thumbnail_url=$4,
-    intro_start=$5,intro_end=$6,status=$7,published_at=$8,updated_at=$9
-WHERE id=$10`
+SET title=$1,description=$2,video_key=$3,video_key_hd=$4,video_key_sd=$5,thumbnail_url=$6,
+    intro_start=$7,intro_end=$8,status=$9,published_at=$10,updated_at=$11
+WHERE id=$12`
 
 func (r *EpisodeRepository) Update(ctx context.Context, e *show.Episode) error {
 	_, err := r.pool.Exec(ctx, updateEpisode,
-		e.Title(), e.Description(), e.VideoKey(), e.ThumbnailURL(),
-		e.IntroStart(), e.IntroEnd(),
+		e.Title(), e.Description(), e.VideoKey(), e.VideoKeyHD(), e.VideoKeySD(),
+		e.ThumbnailURL(), e.IntroStart(), e.IntroEnd(),
 		string(e.Status()), e.PublishedAt(), e.UpdatedAt(),
 		e.ID().String(),
 	)
@@ -313,7 +314,7 @@ func (r *EpisodeRepository) Update(ctx context.Context, e *show.Episode) error {
 
 const selectEpisodeByID = `
 SELECT id,show_id,title,description,season_number,episode_number,duration_mins,
-       video_key,thumbnail_url,intro_start,intro_end,status,published_at,created_at,updated_at
+       video_key,video_key_hd,video_key_sd,thumbnail_url,intro_start,intro_end,status,published_at,created_at,updated_at
 FROM episodes WHERE id=$1`
 
 func (r *EpisodeRepository) FindByID(ctx context.Context, id show.EpisodeID) (*show.Episode, error) {
@@ -322,7 +323,7 @@ func (r *EpisodeRepository) FindByID(ctx context.Context, id show.EpisodeID) (*s
 
 const selectEpisodesByShow = `
 SELECT id,show_id,title,description,season_number,episode_number,duration_mins,
-       video_key,thumbnail_url,intro_start,intro_end,status,published_at,created_at,updated_at
+       video_key,video_key_hd,video_key_sd,thumbnail_url,intro_start,intro_end,status,published_at,created_at,updated_at
 FROM episodes WHERE show_id=$1
 ORDER BY season_number,episode_number`
 
@@ -356,7 +357,8 @@ func scanEpisode(row pgx.Row) (*show.Episode, error) {
 	var (
 		idStr, showIDStr, title, description string
 		season, episodeNum, durationMins     int
-		videoKey, thumbnailURL               string
+		videoKey, videoKeyHD, videoKeySD     string
+		thumbnailURL                         string
 		introStart, introEnd                 int
 		statusStr                            string
 		publishedAt                          *time.Time
@@ -365,7 +367,8 @@ func scanEpisode(row pgx.Row) (*show.Episode, error) {
 	err := row.Scan(
 		&idStr, &showIDStr, &title, &description,
 		&season, &episodeNum, &durationMins,
-		&videoKey, &thumbnailURL, &introStart, &introEnd, &statusStr,
+		&videoKey, &videoKeyHD, &videoKeySD,
+		&thumbnailURL, &introStart, &introEnd, &statusStr,
 		&publishedAt, &createdAt, &updatedAt,
 	)
 	if err != nil {
@@ -375,14 +378,47 @@ func scanEpisode(row pgx.Row) (*show.Episode, error) {
 		return nil, err
 	}
 
-	return show.ReconstituteEpisode(
+	return show.ReconstituteEpisodeWithQuality(
 		show.EpisodeID(idStr), show.ShowID(showIDStr),
 		title, description,
 		season, episodeNum, durationMins,
-		videoKey, thumbnailURL, introStart, introEnd,
+		videoKey, videoKeyHD, videoKeySD,
+		thumbnailURL, introStart, introEnd,
 		show.EpisodeStatus(statusStr),
 		publishedAt, createdAt, updatedAt,
 	), nil
+}
+
+// ScheduledShow is a lightweight view used by the admin calendar.
+type ScheduledShow struct {
+	ID        string
+	Title     string
+	Status    string
+	PublishAt *time.Time
+}
+
+// AdminListScheduled returns all shows that have a publish_at set, ordered by
+// publish_at ascending. Used by the admin calendar endpoint.
+func (r *ShowRepository) AdminListScheduled(ctx context.Context) ([]ScheduledShow, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT id, title, status, publish_at FROM shows WHERE publish_at IS NOT NULL ORDER BY publish_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var result []ScheduledShow
+	for rows.Next() {
+		var s ScheduledShow
+		if err := rows.Scan(&s.ID, &s.Title, &s.Status, &s.PublishAt); err != nil {
+			return nil, err
+		}
+		result = append(result, s)
+	}
+	if result == nil {
+		result = []ScheduledShow{}
+	}
+	return result, rows.Err()
 }
 
 func splitComma(s string) []string {

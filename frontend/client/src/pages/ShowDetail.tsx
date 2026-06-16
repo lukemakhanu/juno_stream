@@ -30,6 +30,10 @@ export function ShowDetail() {
   const [newListName, setNewListName] = useState('')
   const [trailerOpen, setTrailerOpen] = useState(false)
   const [seasonDropdownOpen, setSeasonDropdownOpen] = useState(false)
+  const [comments, setComments] = useState<{id:string;user_id:string;display_name:string;body:string;spoiler:boolean;created_at:string}[]>([])
+  const [commentBody, setCommentBody] = useState('')
+  const [commentSpoiler, setCommentSpoiler] = useState(false)
+  const [commentBusy, setCommentBusy] = useState(false)
   const listsDropdownRef = useRef<HTMLDivElement>(null)
   const seasonDropdownRef = useRef<HTMLDivElement>(null)
 
@@ -84,6 +88,18 @@ export function ShowDetail() {
     if (!id) return
     contentApi.listReviews(id).then(r => setReviews(r.reviews ?? [])).catch(() => {})
   }, [id])
+
+  const loadComments = (episodeID: string) => {
+    fetch(`/v1/episodes/${episodeID}/comments`)
+      .then(r => r.json())
+      .then(d => setComments(d.comments ?? []))
+      .catch(() => {})
+  }
+
+  useEffect(() => {
+    if (!show?.Episodes?.length) return
+    loadComments(show.Episodes[0].ID)
+  }, [show])
 
   useEffect(() => {
     getToken().then(token => {
@@ -663,6 +679,122 @@ export function ShowDetail() {
                   <EpisodeRow key={ep.ID} ep={ep} onPlay={() => navigate(`/watch/${ep.ID}`)} progressPct={progressMap[ep.ID]} />
                 ))}
             </div>
+          </div>
+        )}
+
+        {/* Episode discussions */}
+        {show.Episodes.length > 0 && (
+          <div style={{ marginTop: 56, paddingBottom: 64 }}>
+            <h2 className="serif" style={{ fontSize: 20, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 20 }}>
+              Discussion
+            </h2>
+
+            {/* Post a comment */}
+            {user ? (
+              <form
+                onSubmit={async e => {
+                  e.preventDefault()
+                  if (!commentBody.trim()) return
+                  setCommentBusy(true)
+                  const token = await getToken()
+                  if (token) {
+                    const ep = show.Episodes[0]
+                    await fetch(`/v1/episodes/${ep.ID}/comments`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                      body: JSON.stringify({ display_name: `${user.FirstName} ${user.LastName}`.trim(), body: commentBody.trim(), spoiler: commentSpoiler }),
+                    })
+                    setCommentBody('')
+                    setCommentSpoiler(false)
+                    loadComments(ep.ID)
+                  }
+                  setCommentBusy(false)
+                }}
+                style={{ marginBottom: 24 }}
+              >
+                <textarea
+                  value={commentBody}
+                  onChange={e => setCommentBody(e.target.value)}
+                  placeholder="Share your thoughts…"
+                  rows={3}
+                  style={{
+                    width: '100%', padding: '10px 14px', background: 'var(--ink-mid)',
+                    border: '1px solid var(--ink-border)', borderRadius: 8,
+                    color: 'var(--text-primary)', fontSize: 14, resize: 'vertical', outline: 'none', boxSizing: 'border-box',
+                  }}
+                />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 8 }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--text-muted)', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={commentSpoiler} onChange={e => setCommentSpoiler(e.target.checked)} />
+                    Mark as spoiler
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={commentBusy || !commentBody.trim()}
+                    style={{
+                      marginLeft: 'auto', padding: '8px 20px',
+                      background: 'linear-gradient(135deg, var(--gold-light), var(--gold))',
+                      border: 'none', borderRadius: 6, color: '#0a0a0f', fontSize: 13, fontWeight: 700,
+                      cursor: commentBody.trim() ? 'pointer' : 'default',
+                      opacity: commentBody.trim() ? 1 : 0.5,
+                    }}
+                  >
+                    {commentBusy ? 'Posting…' : 'Post'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 20 }}>
+                <Link to="/login" style={{ color: 'var(--gold)' }}>Sign in</Link> to join the discussion.
+              </p>
+            )}
+
+            {/* Comment list */}
+            {comments.length === 0 ? (
+              <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No comments yet. Be the first!</p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {comments.map(c => (
+                  <div key={c.id} style={{ background: 'var(--ink-mid)', border: '1px solid var(--ink-border)', borderRadius: 8, padding: '14px 16px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                      <div style={{ width: 28, height: 28, borderRadius: '50%', background: 'linear-gradient(135deg, var(--gold-dim), var(--gold))', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: '#0a0a0f', flexShrink: 0 }}>
+                        {(c.display_name || '?').charAt(0).toUpperCase()}
+                      </div>
+                      <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>{c.display_name || 'Anonymous'}</span>
+                      {c.spoiler && (
+                        <span style={{ fontSize: 11, color: '#ffb74d', background: 'rgba(255,183,77,0.12)', border: '1px solid rgba(255,183,77,0.3)', borderRadius: 4, padding: '1px 6px' }}>
+                          Spoiler
+                        </span>
+                      )}
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 'auto' }}>
+                        {new Date(c.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                      </span>
+                      {user?.UserID === c.user_id && (
+                        <button
+                          onClick={async () => {
+                            const token = await getToken()
+                            if (!token) return
+                            await fetch(`/v1/comments/${c.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
+                            setComments(prev => prev.filter(x => x.id !== c.id))
+                          }}
+                          style={{ background: 'none', border: 'none', color: 'var(--text-muted)', fontSize: 12, cursor: 'pointer', padding: 0 }}
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </div>
+                    {c.spoiler ? (
+                      <details style={{ fontSize: 14, color: 'var(--text-secondary)' }}>
+                        <summary style={{ cursor: 'pointer', color: 'var(--text-muted)' }}>Show spoiler</summary>
+                        <p style={{ marginTop: 6, lineHeight: 1.6 }}>{c.body}</p>
+                      </details>
+                    ) : (
+                      <p style={{ fontSize: 14, color: 'var(--text-secondary)', lineHeight: 1.6 }}>{c.body}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

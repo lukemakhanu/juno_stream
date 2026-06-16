@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/lukemakhanu/juno_stream/services/subscription/application/command"
 	"github.com/lukemakhanu/juno_stream/services/subscription/application/query"
+	subpostgres "github.com/lukemakhanu/juno_stream/services/subscription/infrastructure/postgres"
 )
 
 // TokenVerifier is satisfied by infrastructure/token.JWTService.
@@ -30,7 +32,10 @@ type Server struct {
 	getAccount *query.GetAccountHandler
 	listPlans  *query.ListPlansHandler
 
-	jwt TokenVerifier
+	paymentRepo  *subpostgres.PaymentRepository
+	analyticsRepo *subpostgres.AnalyticsRepository
+	adminKey     string
+	jwt          TokenVerifier
 }
 
 func NewServer(
@@ -42,6 +47,9 @@ func NewServer(
 	cancelSub        *command.CancelSubscriptionHandler,
 	getAccount       *query.GetAccountHandler,
 	listPlans        *query.ListPlansHandler,
+	paymentRepo      *subpostgres.PaymentRepository,
+	analyticsRepo    *subpostgres.AnalyticsRepository,
+	adminKey         string,
 	jwt              TokenVerifier,
 ) *Server {
 	return &Server{
@@ -53,6 +61,9 @@ func NewServer(
 		cancelSub:        cancelSub,
 		getAccount:       getAccount,
 		listPlans:        listPlans,
+		paymentRepo:      paymentRepo,
+		analyticsRepo:    analyticsRepo,
+		adminKey:         adminKey,
 		jwt:              jwt,
 	}
 }
@@ -72,6 +83,9 @@ func (s *Server) Handler() http.Handler {
 		r.Delete("/accounts/{accountID}/members/{userID}", s.handleRemoveMember)
 		r.Post("/accounts/{accountID}/checkout", s.handleInitiateCheckout)
 		r.Delete("/accounts/{accountID}/subscription", s.handleCancelSubscription)
+
+		r.With(s.requireAdminKey).Get("/admin/payments", s.handleAdminListPayments)
+		r.With(s.requireAdminKey).Get("/admin/reports", s.handleAdminReports)
 	})
 
 	return r
@@ -220,6 +234,152 @@ func (s *Server) handleCancelSubscription(w http.ResponseWriter, r *http.Request
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ── Admin ─────────────────────────────────────────────────────────────────────
+
+func (s *Server) requireAdminKey(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.adminKey != "" && r.Header.Get("X-Admin-Key") != s.adminKey {
+			writeError(w, http.StatusUnauthorized, "invalid admin key")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) handleAdminListPayments(w http.ResponseWriter, r *http.Request) {
+	search := r.URL.Query().Get("q")
+	status := r.URL.Query().Get("status")
+	from := r.URL.Query().Get("from")
+	to := r.URL.Query().Get("to")
+	limit := 25
+	offset := 0
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if n := parseInt(v); n > 0 {
+			limit = n
+		}
+	}
+	if v := r.URL.Query().Get("offset"); v != "" {
+		if n := parseInt(v); n >= 0 {
+			offset = n
+		}
+	}
+
+	payments, err := s.paymentRepo.ListPayments(r.Context(), search, status, from, to, limit, offset)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	total, err := s.paymentRepo.CountPayments(r.Context(), search, status, from, to)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+
+	type paymentView struct {
+		ID           string `json:"id"`
+		AccountID    string `json:"account_id"`
+		PlanID       string `json:"plan_id"`
+		PlanName     string `json:"plan_name"`
+		PhoneNumber  string `json:"phone_number"`
+		AmountKES    int64  `json:"amount_kes"`
+		MpesaReceipt string `json:"mpesa_receipt"`
+		Status       string `json:"status"`
+		CreatedAt    string `json:"created_at"`
+	}
+	out := make([]paymentView, 0, len(payments))
+	for _, p := range payments {
+		out = append(out, paymentView{
+			ID:           p.ID,
+			AccountID:    p.AccountID,
+			PlanID:       p.PlanID,
+			PlanName:     p.PlanName,
+			PhoneNumber:  p.PhoneNumber,
+			AmountKES:    p.AmountKES,
+			MpesaReceipt: p.MpesaReceipt,
+			Status:       p.Status,
+			CreatedAt:    p.CreatedAt.Format(time.RFC3339),
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"payments": out, "total": total})
+}
+
+func parseInt(s string) int {
+	n := 0
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return -1
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n
+}
+
+func (s *Server) handleAdminReports(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().UTC()
+	from := now.AddDate(0, -1, 0)
+	to := now.Add(24 * time.Hour)
+
+	if v := r.URL.Query().Get("from"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			from = t
+		} else if t, err := time.Parse("2006-01-02", v); err == nil {
+			from = t
+		}
+	}
+	if v := r.URL.Query().Get("to"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			to = t
+		} else if t, err := time.Parse("2006-01-02", v); err == nil {
+			to = t.Add(24 * time.Hour)
+		}
+	}
+
+	report, err := s.analyticsRepo.GetReport(r.Context(), from, to)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+
+	type planRow struct {
+		PlanID          string `json:"plan_id"`
+		PlanName        string `json:"plan_name"`
+		BillingInterval string `json:"billing_interval"`
+		PriceKES        int64  `json:"price_kes"`
+		Count           int    `json:"count"`
+		RevenueKES      int64  `json:"revenue_kes"`
+	}
+	type dailyPoint struct {
+		Day   string `json:"day"`
+		Value int64  `json:"value"`
+	}
+	byPlan := make([]planRow, 0, len(report.ByPlan))
+	for _, p := range report.ByPlan {
+		byPlan = append(byPlan, planRow{p.PlanID, p.PlanName, p.BillingInterval, p.PriceKES, p.Count, p.RevenueKES})
+	}
+	revByDay := make([]dailyPoint, 0, len(report.RevenueByDay))
+	for _, d := range report.RevenueByDay {
+		revByDay = append(revByDay, dailyPoint{d.Day, d.Value})
+	}
+	newByDay := make([]dailyPoint, 0, len(report.NewSubsByDay))
+	for _, d := range report.NewSubsByDay {
+		newByDay = append(newByDay, dailyPoint{d.Day, d.Value})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"active_subs":         report.ActiveSubs,
+		"trialing_subs":       report.TrialingSubs,
+		"past_due_subs":       report.PastDueSubs,
+		"cancelled_subs":      report.CancelledSubs,
+		"expired_subs":        report.ExpiredSubs,
+		"total_revenue_kes":   report.TotalRevenueKES,
+		"new_subs_in_period":  report.NewSubsInPeriod,
+		"cancelled_in_period": report.CancelledInPeriod,
+		"by_plan":             byPlan,
+		"revenue_by_day":      revByDay,
+		"new_subs_by_day":     newByDay,
+	})
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

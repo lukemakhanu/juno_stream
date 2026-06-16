@@ -13,15 +13,22 @@ import { SubscribeSuccess } from './pages/SubscribeSuccess'
 import { Account } from './pages/Account'
 import { History } from './pages/History'
 import { Watch } from './pages/Watch'
+import { WatchParty, CreateParty } from './pages/WatchParty'
 import { AdminLayout } from './pages/admin/AdminLayout'
 import { AdminLogin } from './pages/admin/AdminLogin'
 import { AdminShows } from './pages/admin/AdminShows'
 import { ShowEditor } from './pages/admin/ShowEditor'
 import { AdminOverview } from './pages/admin/AdminOverview'
 import { AdminUsers } from './pages/admin/AdminUsers'
+import { AdminReports } from './pages/admin/AdminReports'
+import { AdminComments } from './pages/admin/AdminComments'
+import { AdminPayments } from './pages/admin/AdminPayments'
+import { AdminUserDetail } from './pages/admin/AdminUserDetail'
+import { AdminCalendar } from './pages/admin/AdminCalendar'
 import { Collections } from './pages/Collections'
 import { ForgotPassword } from './pages/ForgotPassword'
 import { ResetPassword } from './pages/ResetPassword'
+import { Search } from './pages/Search'
 
 function ScrollToTop() {
   const { pathname } = useLocation()
@@ -52,14 +59,23 @@ function AppRoutes() {
       {/* Watch — full-screen, no Nav */}
       <Route path="/watch/:episodeId" element={<Watch />} />
 
+      {/* Watch party — full-screen, no Nav */}
+      <Route path="/party/new" element={<CreateParty />} />
+      <Route path="/party/:code" element={<WatchParty />} />
+
       {/* Admin — own layout, no public Nav */}
       <Route path="/admin/login" element={<AdminLogin />} />
       <Route path="/admin" element={<AdminLayout />}>
         <Route index element={<Navigate to="overview" replace />} />
         <Route path="overview" element={<AdminOverview />} />
+        <Route path="reports" element={<AdminReports />} />
         <Route path="shows" element={<AdminShows />} />
         <Route path="shows/:id" element={<ShowEditor />} />
         <Route path="users" element={<AdminUsers />} />
+        <Route path="users/:id" element={<AdminUserDetail />} />
+        <Route path="comments" element={<AdminComments />} />
+        <Route path="payments" element={<AdminPayments />} />
+        <Route path="calendar" element={<AdminCalendar />} />
       </Route>
 
       {/* Public / subscriber routes */}
@@ -79,6 +95,7 @@ function AppRoutes() {
             <Route path="/account" element={<RequireAuth><Account /></RequireAuth>} />
             <Route path="/history" element={<RequireAuth><History /></RequireAuth>} />
             <Route path="/collections" element={<RequireAuth><Collections /></RequireAuth>} />
+            <Route path="/search" element={<Search />} />
           </Routes>
         </>
       } />

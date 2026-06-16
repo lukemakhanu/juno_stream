@@ -37,6 +37,8 @@ type Server struct {
 	ratings       *postgres.RatingRepository
 	captions      *postgres.CaptionRepository
 	profiles      *postgres.ProfileRepository
+	discussions   *postgres.DiscussionRepository
+	showRepo      *postgres.ShowRepository
 
 	// Notification infrastructure
 	hub    *sse.Hub
@@ -67,8 +69,10 @@ func NewServer(
 	userLists *postgres.UserListRepository,
 	analytics *postgres.AnalyticsRepository,
 	ratings *postgres.RatingRepository,
-	captions *postgres.CaptionRepository,
-	profiles *postgres.ProfileRepository,
+	captions    *postgres.CaptionRepository,
+	profiles    *postgres.ProfileRepository,
+	discussions *postgres.DiscussionRepository,
+	showRepo    *postgres.ShowRepository,
 	hub *sse.Hub,
 	notify func(context.Context, sse.ContentEvent),
 	createShow *command.CreateShowHandler,
@@ -96,6 +100,8 @@ func NewServer(
 		ratings:          ratings,
 		captions:         captions,
 		profiles:         profiles,
+		discussions:      discussions,
+		showRepo:         showRepo,
 		hub:              hub,
 		notify:           notify,
 		createShow:       createShow,
@@ -191,6 +197,10 @@ func (s *Server) routes() {
 			r.Use(s.requireAdminKey)
 			r.Get("/admin/shows", s.handleListAllShows)
 			r.Get("/admin/analytics", s.handleAnalytics)
+			r.Get("/admin/comments", s.handleAdminListComments)
+			r.Delete("/admin/comments/{id}", s.handleAdminDeleteComment)
+			r.Post("/admin/broadcast", s.handleAdminBroadcast)
+			r.Get("/admin/shows/scheduled", s.handleAdminScheduledShows)
 			r.Post("/shows", s.handleCreateShow)
 			r.Put("/shows/{showID}/media", s.handleSetMedia)
 			r.Post("/shows/{showID}/publish", s.handlePublishShow)
@@ -1149,6 +1159,100 @@ func writeError(w http.ResponseWriter, err error) {
 	default:
 		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
 	}
+}
+
+// ── Admin comment handlers ────────────────────────────────────────────────────
+
+func (s *Server) handleAdminListComments(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("q")
+	limit := intParam(r, "limit", 25)
+	offset := intParam(r, "offset", 0)
+	comments, total, err := s.discussions.AdminListComments(r.Context(), q, limit, offset)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
+		return
+	}
+	type commentView struct {
+		ID           string `json:"id"`
+		EpisodeID    string `json:"episode_id"`
+		ShowID       string `json:"show_id"`
+		ShowTitle    string `json:"show_title"`
+		EpisodeTitle string `json:"episode_title"`
+		UserID       string `json:"user_id"`
+		Body         string `json:"body"`
+		IsSpoiler    bool   `json:"is_spoiler"`
+		CreatedAt    string `json:"created_at"`
+	}
+	out := make([]commentView, 0, len(comments))
+	for _, c := range comments {
+		out = append(out, commentView{
+			ID:           c.ID,
+			EpisodeID:    c.EpisodeID,
+			ShowID:       c.ShowID,
+			ShowTitle:    c.ShowTitle,
+			EpisodeTitle: c.EpisodeTitle,
+			UserID:       c.UserID,
+			Body:         c.Body,
+			IsSpoiler:    c.IsSpoiler,
+			CreatedAt:    c.CreatedAt.Format(time.RFC3339),
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"comments": out, "total": total})
+}
+
+func (s *Server) handleAdminDeleteComment(w http.ResponseWriter, r *http.Request) {
+	if err := s.discussions.AdminDeleteComment(r.Context(), chi.URLParam(r, "id")); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ── Admin broadcast handler ───────────────────────────────────────────────────
+
+func (s *Server) handleAdminBroadcast(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Title   string `json:"title"`
+		Message string `json:"message"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, errBody("invalid request body"))
+		return
+	}
+	if body.Title == "" || body.Message == "" {
+		writeJSON(w, http.StatusUnprocessableEntity, errBody("title and message are required"))
+		return
+	}
+	s.hub.Broadcast(sse.ContentEvent{
+		Type:    "content_notification",
+		Title:   body.Title,
+		Tagline: body.Message,
+	})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleAdminScheduledShows(w http.ResponseWriter, r *http.Request) {
+	shows, err := s.showRepo.AdminListScheduled(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
+		return
+	}
+	type showView struct {
+		ID        string  `json:"id"`
+		Title     string  `json:"title"`
+		Status    string  `json:"status"`
+		PublishAt *string `json:"publish_at"`
+	}
+	out := make([]showView, 0, len(shows))
+	for _, s := range shows {
+		var pa *string
+		if s.PublishAt != nil {
+			v := s.PublishAt.UTC().Format(time.RFC3339)
+			pa = &v
+		}
+		out = append(out, showView{ID: s.ID, Title: s.Title, Status: s.Status, PublishAt: pa})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"shows": out})
 }
 
 func newID() string { return uuid.New().String() }

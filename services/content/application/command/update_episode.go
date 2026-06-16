@@ -12,6 +12,8 @@ type UpdateEpisodeCommand struct {
 	Description  string
 	DurationMins int
 	VideoKey     string
+	VideoKeyHD   string
+	VideoKeySD   string
 	ThumbnailURL string
 	IntroStart   int
 	IntroEnd     int
@@ -28,7 +30,7 @@ func (h *UpdateEpisodeHandler) Handle(ctx context.Context, cmd UpdateEpisodeComm
 	if err != nil {
 		return err
 	}
-	if err := ep.UpdateDetails(cmd.Title, cmd.Description, cmd.DurationMins, cmd.VideoKey, cmd.ThumbnailURL); err != nil {
+	if err := ep.UpdateDetailsWithQuality(cmd.Title, cmd.Description, cmd.DurationMins, cmd.VideoKey, cmd.VideoKeyHD, cmd.VideoKeySD, cmd.ThumbnailURL); err != nil {
 		return err
 	}
 	ep.SetIntro(cmd.IntroStart, cmd.IntroEnd)

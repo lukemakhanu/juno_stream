@@ -86,6 +86,9 @@ export const adminApi = {
   publishShow(showID: string, featured: boolean): Promise<void> {
     return req('POST', `/shows/${showID}/publish`, { featured })
   },
+  scheduleShow(showID: string, publishAt: string): Promise<void> {
+    return req('PUT', `/shows/${showID}/schedule`, { publish_at: publishAt })
+  },
   featureShow(showID: string): Promise<void> {
     return req('POST', `/shows/${showID}/feature`, {})
   },

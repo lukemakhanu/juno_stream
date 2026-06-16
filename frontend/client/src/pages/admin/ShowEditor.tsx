@@ -30,6 +30,8 @@ export function ShowEditor() {
   const [posterURL, setPosterURL] = useState('')
   const [bannerURL, setBannerURL] = useState('')
   const [trailerURL, setTrailerURL] = useState('')
+  const [publishAt, setPublishAt] = useState('')
+  const [scheduling, setScheduling] = useState(false)
 
   useEffect(() => {
     if (mode === 'edit' && id) {
@@ -78,6 +80,21 @@ export function ShowEditor() {
     }
   }
 
+  const handleSchedule = async () => {
+    if (!id || !publishAt) return
+    setScheduling(true); setError(''); setSuccess('')
+    try {
+      await adminApi.scheduleShow(id, publishAt)
+      setSuccess(`Scheduled to publish at ${new Date(publishAt).toLocaleString()}`)
+      const updated = await adminApi.getShow(id)
+      setShow(updated)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Schedule failed')
+    } finally {
+      setScheduling(false)
+    }
+  }
+
   const handlePublish = async (featured: boolean) => {
     if (!id) return
     try {
@@ -112,8 +129,17 @@ export function ShowEditor() {
 
         {/* Publish actions */}
         {mode === 'edit' && show?.Status === 'draft' && (
-          <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-            <button onClick={() => handlePublish(false)} style={outlineBtn}>Publish</button>
+          <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <input
+              type="datetime-local"
+              value={publishAt}
+              onChange={e => setPublishAt(e.target.value)}
+              style={{ padding: '6px 10px', background: 'var(--ink-lift)', border: '1px solid var(--ink-border)', borderRadius: 6, color: 'var(--text-primary)', fontSize: 13, outline: 'none' }}
+            />
+            <button onClick={handleSchedule} disabled={!publishAt || scheduling} style={{ ...outlineBtn, opacity: publishAt ? 1 : 0.5 }}>
+              {scheduling ? 'Scheduling…' : 'Schedule'}
+            </button>
+            <button onClick={() => handlePublish(false)} style={outlineBtn}>Publish now</button>
             <button onClick={() => handlePublish(true)} style={goldBtn}>Publish + Feature</button>
           </div>
         )}
@@ -220,7 +246,7 @@ export function ShowEditor() {
           )}
 
           {mode === 'edit' && show && (
-            <EpisodePanel showID={show.ID} episodes={show.Episodes} onRefresh={async () => {
+            <EpisodePanel showID={show.ID} episodes={show.Episodes ?? []} onRefresh={async () => {
               const updated = await adminApi.getShow(show.ID)
               setShow(updated)
             }} />

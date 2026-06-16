@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"time"
 
@@ -68,4 +70,34 @@ func (r *ProfileRepository) CountByUser(ctx context.Context, userID string) (int
 	var n int
 	err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM profiles WHERE user_id=$1`, userID).Scan(&n)
 	return n, err
+}
+
+// ── Parental controls ─────────────────────────────────────────────────────────
+
+func hashPIN(pin string) string {
+	h := sha256.Sum256([]byte(pin))
+	return hex.EncodeToString(h[:])
+}
+
+func (r *ProfileRepository) SetParentalControls(ctx context.Context, profileID, userID, pin, maxAgeRating string) error {
+	_, err := r.pool.Exec(ctx,
+		`UPDATE profiles SET pin_hash=$1, max_age_rating=$2 WHERE id=$3 AND user_id=$4`,
+		hashPIN(pin), maxAgeRating, profileID, userID,
+	)
+	return err
+}
+
+func (r *ProfileRepository) VerifyPIN(ctx context.Context, profileID, pin string) (bool, error) {
+	var stored string
+	err := r.pool.QueryRow(ctx, `SELECT pin_hash FROM profiles WHERE id=$1`, profileID).Scan(&stored)
+	if err != nil {
+		return false, err
+	}
+	return stored == hashPIN(pin), nil
+}
+
+func (r *ProfileRepository) GetMaxAgeRating(ctx context.Context, profileID string) (string, error) {
+	var rating string
+	err := r.pool.QueryRow(ctx, `SELECT max_age_rating FROM profiles WHERE id=$1`, profileID).Scan(&rating)
+	return rating, err
 }
