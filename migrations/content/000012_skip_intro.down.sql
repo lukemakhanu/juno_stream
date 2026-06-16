@@ -1,0 +1,2 @@
+ALTER TABLE episodes DROP COLUMN IF EXISTS intro_start;
+ALTER TABLE episodes DROP COLUMN IF EXISTS intro_end;

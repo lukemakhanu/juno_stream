@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS account_seats;
+DROP TABLE IF EXISTS accounts;

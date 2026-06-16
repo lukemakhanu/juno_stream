@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package subscription.v1;
+
+option go_package = "github.com/lukemakhanu/juno_stream/proto/gen/subscription/v1;subscriptionv1";
+
+// SubscriptionService exposes internal queries used by other services
+// (e.g. content service checking whether a user has an active subscription).
+service SubscriptionService {
+  rpc GetAccountByUserID (GetAccountByUserIDRequest) returns (GetAccountByUserIDResponse);
+  rpc CheckAccess        (CheckAccessRequest)        returns (CheckAccessResponse);
+}
+
+message GetAccountByUserIDRequest {
+  string user_id = 1;
+}
+
+message GetAccountByUserIDResponse {
+  string account_id      = 1;
+  string status          = 2;
+  bool   has_active_sub  = 3;
+  int32  seat_count      = 4;
+}
+
+message CheckAccessRequest {
+  string user_id = 1;
+}
+
+message CheckAccessResponse {
+  bool   allowed = 1;
+  string reason  = 2;
+}

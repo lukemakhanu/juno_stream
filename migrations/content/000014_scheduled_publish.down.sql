@@ -1,0 +1,1 @@
+ALTER TABLE shows DROP COLUMN IF EXISTS publish_at;
