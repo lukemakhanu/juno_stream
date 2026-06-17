@@ -268,6 +268,9 @@ export function Account() {
         {/* 2FA */}
         <TwoFASection getToken={getToken} />
 
+        {/* Profiles */}
+        <ProfilesSection getToken={getToken} />
+
         {/* Family members */}
         {account && (
           <FamilySection
@@ -283,15 +286,55 @@ export function Account() {
         )}
 
         {/* Sign out */}
-        <div style={{ marginTop: 40, paddingTop: 24, borderTop: '1px solid var(--ink-border)' }}>
-          <button
-            onClick={async () => { await logout(); navigate('/') }}
-            style={{ background: 'none', border: '1px solid var(--ink-border)', borderRadius: 6, color: 'var(--text-muted)', padding: '10px 20px', cursor: 'pointer', fontSize: 14, transition: 'border-color 0.2s, color 0.2s' }}
-            onMouseEnter={e => { const el = e.currentTarget as HTMLElement; el.style.borderColor = 'var(--crimson-light)'; el.style.color = '#e57373' }}
-            onMouseLeave={e => { const el = e.currentTarget as HTMLElement; el.style.borderColor = 'var(--ink-border)'; el.style.color = 'var(--text-muted)' }}
-          >
-            Sign out
-          </button>
+        <div style={{ marginTop: 40, paddingTop: 24, borderTop: '1px solid var(--ink-border)', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button
+              onClick={async () => { await logout(); navigate('/') }}
+              style={{ background: 'none', border: '1px solid var(--ink-border)', borderRadius: 6, color: 'var(--text-muted)', padding: '10px 20px', cursor: 'pointer', fontSize: 14, transition: 'border-color 0.2s, color 0.2s' }}
+              onMouseEnter={e => { const el = e.currentTarget as HTMLElement; el.style.borderColor = '#e5737344'; el.style.color = '#e57373' }}
+              onMouseLeave={e => { const el = e.currentTarget as HTMLElement; el.style.borderColor = 'var(--ink-border)'; el.style.color = 'var(--text-muted)' }}
+            >
+              Sign out
+            </button>
+            <button
+              onClick={async () => {
+                const token = await getToken()
+                if (token) await authApi.invalidateSessions(token).catch(() => {})
+                await logout(); navigate('/')
+              }}
+              style={{ background: 'none', border: '1px solid var(--ink-border)', borderRadius: 6, color: 'var(--text-muted)', padding: '10px 20px', cursor: 'pointer', fontSize: 14 }}
+            >
+              Sign out from all devices
+            </button>
+          </div>
+          <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+            "Sign out from all devices" signs you out here. Other active sessions will expire within 15 minutes.
+          </p>
+        </div>
+
+        {/* Danger zone */}
+        <div style={{ marginTop: 32, paddingTop: 24, borderTop: '1px solid rgba(239,68,68,0.2)' }}>
+          <p style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#ef4444', marginBottom: 14, opacity: 0.7 }}>Danger zone</p>
+          <div style={{ background: 'rgba(239,68,68,0.04)', border: '1px solid rgba(239,68,68,0.18)', borderRadius: 10, padding: '16px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+            <div>
+              <p style={{ fontSize: 14, color: 'var(--text-primary)', marginBottom: 3 }}>Delete account</p>
+              <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>Permanently delete your account and all your data. This cannot be undone.</p>
+            </div>
+            <button
+              onClick={async () => {
+                if (!confirm('This will permanently delete your account and all your data. This cannot be undone. Are you sure?')) return
+                const token = await getToken()
+                if (!token) return
+                await authApi.deleteAccount(token).catch(() => {})
+                await logout(); navigate('/')
+              }}
+              style={{ padding: '9px 18px', background: 'none', border: '1px solid rgba(239,68,68,0.4)', borderRadius: 6, color: '#ef4444', fontSize: 13, fontWeight: 600, cursor: 'pointer', flexShrink: 0 }}
+              onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'rgba(239,68,68,0.08)' }}
+              onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'none' }}
+            >
+              Delete my account
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -600,6 +643,133 @@ function FamilySection({ account, currentUserID, currentUserName, onRefresh, get
           <p style={{ fontSize: 13, color: 'var(--text-muted)', padding: '10px 0' }}>
             All 4 seats are in use. Remove a member to add someone new.
           </p>
+        )}
+      </div>
+    </Section>
+  )
+}
+
+const AVATAR_COLORS = ['#d4af37', '#3b82f6', '#22c55e', '#ec4899', '#8b5cf6']
+
+interface UserProfile { id: string; name: string; avatar_color: string; is_kids: boolean }
+
+function ProfilesSection({ getToken }: { getToken: () => Promise<string | null> | string | null }) {
+  const [profiles, setProfiles] = useState<UserProfile[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const [name, setName] = useState('')
+  const [color, setColor] = useState(AVATAR_COLORS[0])
+  const [isKids, setIsKids] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [err, setErr] = useState('')
+
+  const load = async () => {
+    const token = await getToken()
+    if (!token) return
+    const res = await fetch('/v1/profiles', { headers: { Authorization: `Bearer ${token}` } })
+    if (res.ok) { const d = await res.json(); setProfiles(d.profiles ?? []) }
+    setLoaded(true)
+  }
+
+  useEffect(() => { load() }, [])
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!name.trim()) return
+    setSaving(true); setErr('')
+    const token = await getToken()
+    if (!token) { setSaving(false); return }
+    const res = await fetch('/v1/profiles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ name: name.trim(), avatar_color: color, is_kids: isKids }),
+    })
+    if (res.ok) {
+      setName(''); setColor(AVATAR_COLORS[0]); setIsKids(false); setAdding(false)
+      load()
+    } else {
+      const d = await res.json()
+      setErr(d.error ?? 'Failed to create profile')
+    }
+    setSaving(false)
+  }
+
+  const handleDelete = async (id: string) => {
+    if (!confirm('Delete this profile?')) return
+    const token = await getToken()
+    if (!token) return
+    await fetch(`/v1/profiles/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
+    load()
+  }
+
+  if (!loaded) return null
+
+  return (
+    <Section title="Profiles">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {profiles.map(p => (
+          <div key={p.id} style={{
+            display: 'flex', alignItems: 'center', gap: 14,
+            background: 'var(--ink-mid)', border: '1px solid var(--ink-border)',
+            borderRadius: 8, padding: '12px 16px',
+          }}>
+            <div style={{
+              width: 36, height: 36, borderRadius: '50%', flexShrink: 0,
+              background: p.avatar_color,
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              fontSize: 15, fontWeight: 700, color: '#fff',
+            }}>
+              {p.name.charAt(0).toUpperCase()}
+            </div>
+            <div style={{ flex: 1 }}>
+              <p style={{ fontSize: 14, color: 'var(--text-primary)' }}>{p.name}</p>
+              {p.is_kids && <p style={{ fontSize: 11, color: 'var(--text-muted)' }}>Kids profile</p>}
+            </div>
+            <button
+              onClick={() => handleDelete(p.id)}
+              style={{ background: 'none', border: '1px solid var(--ink-border)', borderRadius: 6, color: 'var(--text-muted)', fontSize: 12, padding: '5px 10px', cursor: 'pointer' }}
+              onMouseEnter={e => { const el = e.currentTarget as HTMLElement; el.style.borderColor = '#e5737344'; el.style.color = '#e57373' }}
+              onMouseLeave={e => { const el = e.currentTarget as HTMLElement; el.style.borderColor = 'var(--ink-border)'; el.style.color = 'var(--text-muted)' }}
+            >
+              Delete
+            </button>
+          </div>
+        ))}
+
+        {profiles.length < 5 && !adding && (
+          <button
+            onClick={() => setAdding(true)}
+            style={{ padding: '10px', border: '1px dashed var(--ink-border)', borderRadius: 8, background: 'none', color: 'var(--text-muted)', fontSize: 13, cursor: 'pointer' }}
+          >
+            + Add profile
+          </button>
+        )}
+
+        {adding && (
+          <form onSubmit={handleAdd} style={{ background: 'var(--ink-mid)', border: '1px solid var(--ink-border)', borderRadius: 8, padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {err && <p style={{ fontSize: 12, color: '#e57373' }}>{err}</p>}
+            <input
+              value={name} onChange={e => setName(e.target.value)}
+              placeholder="Profile name" required
+              style={inputStyle}
+            />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Color:</span>
+              {AVATAR_COLORS.map(c => (
+                <button key={c} type="button" onClick={() => setColor(c)} style={{
+                  width: 24, height: 24, borderRadius: '50%', background: c, border: color === c ? '2px solid #fff' : '2px solid transparent', cursor: 'pointer',
+                }} />
+              ))}
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+              <input type="checkbox" checked={isKids} onChange={e => setIsKids(e.target.checked)} />
+              Kids profile
+            </label>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="submit" disabled={saving} style={primaryBtnStyle}>{saving ? 'Creating…' : 'Create'}</button>
+              <button type="button" onClick={() => { setAdding(false); setErr('') }} style={ghostBtnStyle}>Cancel</button>
+            </div>
+          </form>
         )}
       </div>
     </Section>

@@ -173,6 +173,15 @@ func (s *Server) routes() {
 			r.Get("/shows/{showID}/in-lists", s.handleShowInLists)
 		})
 
+		// Episode comments — GET is public, POST/DELETE/flag require JWT
+		r.Get("/episodes/{episodeID}/comments", s.handleListComments)
+		r.Group(func(r chi.Router) {
+			r.Use(s.requireJWT)
+			r.Post("/episodes/{episodeID}/comments", s.handlePostComment)
+			r.Delete("/comments/{id}", s.handleDeleteUserComment)
+			r.Post("/comments/{id}/flag", s.handleFlagComment)
+		})
+
 		// Captions — GET public, POST/DELETE admin only
 		r.Get("/episodes/{episodeID}/captions", s.handleListCaptions)
 
@@ -182,6 +191,8 @@ func (s *Server) routes() {
 			r.Get("/profiles", s.handleListProfiles)
 			r.Post("/profiles", s.handleCreateProfile)
 			r.Delete("/profiles/{profileID}", s.handleDeleteProfile)
+			r.Put("/profiles/{profileID}/parental-controls", s.handleSetParentalControls)
+			r.Post("/profiles/{profileID}/verify-pin", s.handleVerifyPIN)
 		})
 
 		// Active subscribers only — video access and progress writes
@@ -199,8 +210,10 @@ func (s *Server) routes() {
 			r.Get("/admin/analytics", s.handleAnalytics)
 			r.Get("/admin/comments", s.handleAdminListComments)
 			r.Delete("/admin/comments/{id}", s.handleAdminDeleteComment)
+			r.Put("/admin/comments/{id}/moderate", s.handleAdminModerateComment)
 			r.Post("/admin/broadcast", s.handleAdminBroadcast)
 			r.Get("/admin/shows/scheduled", s.handleAdminScheduledShows)
+			r.Put("/admin/shows/{showID}/schedule", s.handleAdminScheduleShow)
 			r.Post("/shows", s.handleCreateShow)
 			r.Put("/shows/{showID}/media", s.handleSetMedia)
 			r.Post("/shows/{showID}/publish", s.handlePublishShow)
@@ -1073,15 +1086,52 @@ func (s *Server) handleListProfiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type item struct {
-		ID          string `json:"id"`
-		Name        string `json:"name"`
-		AvatarColor string `json:"avatar_color"`
+		ID           string `json:"id"`
+		Name         string `json:"name"`
+		AvatarColor  string `json:"avatar_color"`
+		MaxAgeRating string `json:"max_age_rating"`
+		HasPIN       bool   `json:"has_pin"`
 	}
 	out := make([]item, 0, len(profs))
 	for _, p := range profs {
-		out = append(out, item{p.ID, p.Name, p.AvatarColor})
+		out = append(out, item{p.ID, p.Name, p.AvatarColor, p.MaxAgeRating, p.HasPIN})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"profiles": out})
+}
+
+func (s *Server) handleSetParentalControls(w http.ResponseWriter, r *http.Request) {
+	userID := r.Header.Get("X-User-ID")
+	profileID := chi.URLParam(r, "profileID")
+	var body struct {
+		PIN          string `json:"pin"`
+		MaxAgeRating string `json:"max_age_rating"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, errBody("invalid request body"))
+		return
+	}
+	if err := s.profiles.SetParentalControls(r.Context(), profileID, userID, body.PIN, body.MaxAgeRating); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleVerifyPIN(w http.ResponseWriter, r *http.Request) {
+	profileID := chi.URLParam(r, "profileID")
+	var body struct {
+		PIN string `json:"pin"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.PIN == "" {
+		writeJSON(w, http.StatusBadRequest, errBody("pin is required"))
+		return
+	}
+	ok, err := s.profiles.VerifyPIN(r.Context(), profileID, body.PIN)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"valid": ok})
 }
 
 func (s *Server) handleCreateProfile(w http.ResponseWriter, r *http.Request) {
@@ -1161,40 +1211,105 @@ func writeError(w http.ResponseWriter, err error) {
 	}
 }
 
+// ── Episode comment handlers ──────────────────────────────────────────────────
+
+func (s *Server) handleListComments(w http.ResponseWriter, r *http.Request) {
+	episodeID := chi.URLParam(r, "episodeID")
+	limit := intParam(r, "limit", 50)
+	offset := intParam(r, "offset", 0)
+	comments, err := s.discussions.List(r.Context(), episodeID, limit, offset)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
+		return
+	}
+	type item struct {
+		ID          string `json:"id"`
+		UserID      string `json:"user_id"`
+		DisplayName string `json:"display_name"`
+		Body        string `json:"body"`
+		Spoiler     bool   `json:"spoiler"`
+		CreatedAt   string `json:"created_at"`
+	}
+	out := make([]item, 0, len(comments))
+	for _, c := range comments {
+		out = append(out, item{c.ID, c.UserID, c.DisplayName, c.Body, c.Spoiler, c.CreatedAt.Format(time.RFC3339)})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"comments": out})
+}
+
+func (s *Server) handlePostComment(w http.ResponseWriter, r *http.Request) {
+	episodeID := chi.URLParam(r, "episodeID")
+	userID := r.Header.Get("X-User-ID")
+	var body struct {
+		DisplayName string `json:"display_name"`
+		Body        string `json:"body"`
+		Spoiler     bool   `json:"spoiler"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Body == "" {
+		writeJSON(w, http.StatusBadRequest, errBody("body is required"))
+		return
+	}
+	if body.DisplayName == "" {
+		body.DisplayName = "Anonymous"
+	}
+	id := newID()
+	if err := s.discussions.Add(r.Context(), id, episodeID, userID, body.DisplayName, body.Body, body.Spoiler); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"id": id})
+}
+
+func (s *Server) handleDeleteUserComment(w http.ResponseWriter, r *http.Request) {
+	userID := r.Header.Get("X-User-ID")
+	if err := s.discussions.Delete(r.Context(), chi.URLParam(r, "id"), userID); err != nil {
+		writeJSON(w, http.StatusNotFound, errBody("comment not found"))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // ── Admin comment handlers ────────────────────────────────────────────────────
 
 func (s *Server) handleAdminListComments(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
+	flaggedOnly := r.URL.Query().Get("flagged") == "true"
 	limit := intParam(r, "limit", 25)
 	offset := intParam(r, "offset", 0)
-	comments, total, err := s.discussions.AdminListComments(r.Context(), q, limit, offset)
+	comments, total, err := s.discussions.AdminListComments(r.Context(), q, flaggedOnly, limit, offset)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
 		return
 	}
 	type commentView struct {
-		ID           string `json:"id"`
-		EpisodeID    string `json:"episode_id"`
-		ShowID       string `json:"show_id"`
-		ShowTitle    string `json:"show_title"`
-		EpisodeTitle string `json:"episode_title"`
-		UserID       string `json:"user_id"`
-		Body         string `json:"body"`
-		IsSpoiler    bool   `json:"is_spoiler"`
-		CreatedAt    string `json:"created_at"`
+		ID               string `json:"id"`
+		EpisodeID        string `json:"episode_id"`
+		ShowID           string `json:"show_id"`
+		ShowTitle        string `json:"show_title"`
+		EpisodeTitle     string `json:"episode_title"`
+		UserID           string `json:"user_id"`
+		Body             string `json:"body"`
+		IsSpoiler        bool   `json:"is_spoiler"`
+		Flagged          bool   `json:"flagged"`
+		FlagReason       string `json:"flag_reason"`
+		ModerationStatus string `json:"moderation_status"`
+		CreatedAt        string `json:"created_at"`
 	}
 	out := make([]commentView, 0, len(comments))
 	for _, c := range comments {
 		out = append(out, commentView{
-			ID:           c.ID,
-			EpisodeID:    c.EpisodeID,
-			ShowID:       c.ShowID,
-			ShowTitle:    c.ShowTitle,
-			EpisodeTitle: c.EpisodeTitle,
-			UserID:       c.UserID,
-			Body:         c.Body,
-			IsSpoiler:    c.IsSpoiler,
-			CreatedAt:    c.CreatedAt.Format(time.RFC3339),
+			ID:               c.ID,
+			EpisodeID:        c.EpisodeID,
+			ShowID:           c.ShowID,
+			ShowTitle:        c.ShowTitle,
+			EpisodeTitle:     c.EpisodeTitle,
+			UserID:           c.UserID,
+			Body:             c.Body,
+			IsSpoiler:        c.IsSpoiler,
+			Flagged:          c.Flagged,
+			FlagReason:       c.FlagReason,
+			ModerationStatus: c.ModerationStatus,
+			CreatedAt:        c.CreatedAt.Format(time.RFC3339),
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"comments": out, "total": total})
@@ -1202,6 +1317,33 @@ func (s *Server) handleAdminListComments(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleAdminDeleteComment(w http.ResponseWriter, r *http.Request) {
 	if err := s.discussions.AdminDeleteComment(r.Context(), chi.URLParam(r, "id")); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleAdminModerateComment(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Status string `json:"status"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || (body.Status != "approved" && body.Status != "removed" && body.Status != "ok") {
+		writeJSON(w, http.StatusBadRequest, errBody("status must be ok, approved, or removed"))
+		return
+	}
+	if err := s.discussions.AdminModerateComment(r.Context(), chi.URLParam(r, "id"), body.Status); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleFlagComment(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	json.NewDecoder(r.Body).Decode(&body) //nolint:errcheck
+	if err := s.discussions.FlagComment(r.Context(), chi.URLParam(r, "id"), body.Reason); err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
 		return
 	}
@@ -1228,6 +1370,30 @@ func (s *Server) handleAdminBroadcast(w http.ResponseWriter, r *http.Request) {
 		Title:   body.Title,
 		Tagline: body.Message,
 	})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleAdminScheduleShow(w http.ResponseWriter, r *http.Request) {
+	showID := chi.URLParam(r, "showID")
+	var body struct {
+		PublishAt string `json:"publish_at"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.PublishAt == "" {
+		writeJSON(w, http.StatusBadRequest, errBody("publish_at is required"))
+		return
+	}
+	t, err := time.Parse(time.RFC3339, body.PublishAt)
+	if err != nil {
+		t, err = time.ParseInLocation("2006-01-02T15:04", body.PublishAt, time.Local)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errBody("invalid publish_at format"))
+			return
+		}
+	}
+	if err := s.showRepo.SetPublishAt(r.Context(), showID, t); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -25,6 +25,10 @@ export function Subscribe() {
   const [loading, setLoading] = useState(true)
   const [checkingOut, setCheckingOut] = useState(false)
   const [error, setError] = useState('')
+  const [promoCode, setPromoCode] = useState('')
+  const [promoResult, setPromoResult] = useState<{ id: string; discount_pct: number; description: string } | null>(null)
+  const [promoError, setPromoError] = useState('')
+  const [promoChecking, setPromoChecking] = useState(false)
 
   useEffect(() => {
     subApi.listPlans()
@@ -37,6 +41,27 @@ export function Subscribe() {
       .catch(() => setError('Could not load plans'))
       .finally(() => setLoading(false))
   }, [])
+
+  const handleApplyPromo = async () => {
+    if (!promoCode.trim()) return
+    setPromoChecking(true)
+    setPromoError('')
+    setPromoResult(null)
+    try {
+      const res = await fetch('/svc/subscription/v1/promo/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: promoCode.trim().toUpperCase() }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error ?? 'Invalid code')
+      setPromoResult(data)
+    } catch (e: unknown) {
+      setPromoError(e instanceof Error ? e.message : 'Invalid promo code')
+    } finally {
+      setPromoChecking(false)
+    }
+  }
 
   const handleSubscribe = async () => {
     if (!selected) return
@@ -181,6 +206,42 @@ export function Subscribe() {
             })}
           </div>
         )}
+
+        {/* Promo code */}
+        <div style={{ maxWidth: 360, margin: '0 auto 28px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input
+              value={promoCode}
+              onChange={e => { setPromoCode(e.target.value.toUpperCase()); setPromoResult(null); setPromoError('') }}
+              onKeyDown={e => e.key === 'Enter' && handleApplyPromo()}
+              placeholder="Promo code"
+              style={{
+                flex: 1, padding: '10px 14px',
+                background: 'var(--ink-lift)', border: `1px solid ${promoResult ? '#4ade80' : 'var(--ink-border)'}`,
+                borderRadius: 6, color: 'var(--text-primary)', fontSize: 14, outline: 'none',
+                letterSpacing: '0.08em',
+              }}
+            />
+            <button
+              onClick={handleApplyPromo}
+              disabled={promoChecking || !promoCode.trim()}
+              style={{
+                padding: '10px 18px', background: 'transparent',
+                border: '1px solid var(--gold-dim)', borderRadius: 6,
+                color: 'var(--gold)', fontSize: 13, cursor: 'pointer',
+                opacity: promoChecking || !promoCode.trim() ? 0.5 : 1,
+              }}
+            >
+              {promoChecking ? '…' : 'Apply'}
+            </button>
+          </div>
+          {promoResult && (
+            <p style={{ fontSize: 13, color: '#4ade80', margin: 0 }}>
+              ✓ {promoResult.discount_pct}% off applied{promoResult.description ? ` — ${promoResult.description}` : ''}
+            </p>
+          )}
+          {promoError && <p style={{ fontSize: 13, color: '#ef4444', margin: 0 }}>{promoError}</p>}
+        </div>
 
         {error && (
           <p style={{ textAlign: 'center', color: '#e57373', fontSize: 14, marginBottom: 20 }}>{error}</p>

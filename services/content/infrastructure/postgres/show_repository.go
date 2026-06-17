@@ -421,6 +421,34 @@ func (r *ShowRepository) AdminListScheduled(ctx context.Context) ([]ScheduledSho
 	return result, rows.Err()
 }
 
+func (r *ShowRepository) SetPublishAt(ctx context.Context, id string, publishAt time.Time) error {
+	_, err := r.pool.Exec(ctx,
+		`UPDATE shows SET publish_at = $1, updated_at = NOW() WHERE id = $2`,
+		publishAt, id,
+	)
+	return err
+}
+
+func (r *ShowRepository) PublishDueShows(ctx context.Context) ([]string, error) {
+	rows, err := r.pool.Query(ctx,
+		`UPDATE shows SET status = 'published', updated_at = NOW()
+		 WHERE status = 'draft' AND publish_at IS NOT NULL AND publish_at <= NOW()
+		 RETURNING id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 func splitComma(s string) []string {
 	if s == "" {
 		return nil

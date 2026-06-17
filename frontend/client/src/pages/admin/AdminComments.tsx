@@ -12,6 +12,9 @@ interface AdminComment {
   user_id: string
   body: string
   is_spoiler: boolean
+  flagged: boolean
+  flag_reason: string
+  moderation_status: string
   created_at: string
 }
 
@@ -59,6 +62,7 @@ export function AdminComments() {
   const [pageSize, setPageSize] = useState(25)
   const [query, setQuery] = useState('')
   const [debouncedQ, setDebouncedQ] = useState('')
+  const [flaggedOnly, setFlaggedOnly] = useState(false)
   const [hoveredRow, setHoveredRow] = useState<string | null>(null)
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -80,6 +84,7 @@ export function AdminComments() {
         offset: String(page * pageSize),
       })
       if (debouncedQ) params.set('q', debouncedQ)
+      if (flaggedOnly) params.set('flagged', 'true')
       try {
         const res = await fetch(`/v1/admin/comments?${params}`, {
           headers: { 'X-Admin-Key': ADMIN_KEY },
@@ -95,7 +100,7 @@ export function AdminComments() {
     }
     load()
     return () => { cancelled = true }
-  }, [page, pageSize, debouncedQ])
+  }, [page, pageSize, debouncedQ, flaggedOnly])
 
   const handleDelete = async (id: string) => {
     if (!window.confirm('Delete this comment? This cannot be undone.')) return
@@ -105,6 +110,15 @@ export function AdminComments() {
     })
     setComments(prev => prev.filter(c => c.id !== id))
     setTotal(prev => prev - 1)
+  }
+
+  const handleModerate = async (id: string, status: string) => {
+    await fetch(`/v1/admin/comments/${id}/moderate`, {
+      method: 'PUT',
+      headers: { 'X-Admin-Key': ADMIN_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    })
+    setComments(prev => prev.map(c => c.id === id ? { ...c, moderation_status: status } : c))
   }
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
@@ -174,6 +188,17 @@ export function AdminComments() {
             >×</button>
           )}
         </div>
+        <button
+          onClick={() => { setFlaggedOnly(v => !v); setPage(0) }}
+          style={{
+            padding: '8px 16px', borderRadius: 8, fontSize: 13, cursor: 'pointer',
+            background: flaggedOnly ? 'rgba(239,68,68,0.12)' : 'var(--ink-lift)',
+            border: `1px solid ${flaggedOnly ? '#ef4444' : 'var(--ink-border)'}`,
+            color: flaggedOnly ? '#ef4444' : 'var(--text-secondary)',
+          }}
+        >
+          🚩 Flagged{flaggedOnly ? ' (active)' : ''}
+        </button>
       </div>
 
       {/* Table */}
@@ -234,24 +259,39 @@ export function AdminComments() {
                     </span>
                   </td>
                   <td style={{ padding: '13px 14px' }}>
-                    {c.is_spoiler && <SpoilerBadge />}
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {c.is_spoiler && <SpoilerBadge />}
+                      {c.flagged && (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', padding: '2px 8px', borderRadius: 20, fontSize: 10, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', background: 'rgba(239,68,68,0.12)', color: '#ef4444', border: '1px solid rgba(239,68,68,0.25)' }}>
+                          🚩 {c.flag_reason || 'Flagged'}
+                        </span>
+                      )}
+                      {c.moderation_status === 'removed' && (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', padding: '2px 8px', borderRadius: 20, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', background: 'rgba(100,100,100,0.12)', color: '#888', border: '1px solid #333' }}>Removed</span>
+                      )}
+                      {c.moderation_status === 'approved' && (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', padding: '2px 8px', borderRadius: 20, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', background: 'rgba(74,222,128,0.12)', color: '#4ade80', border: '1px solid rgba(74,222,128,0.25)' }}>✓ Approved</span>
+                      )}
+                    </div>
                   </td>
                   <td style={{ padding: '13px 14px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
                     {new Date(c.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
                   </td>
                   <td style={{ padding: '13px 14px', textAlign: 'right' }}>
-                    <button
-                      onClick={() => handleDelete(c.id)}
-                      style={{
-                        padding: '5px 14px', background: 'rgba(239,68,68,0.08)',
-                        border: '1px solid rgba(239,68,68,0.25)', borderRadius: 6,
-                        color: '#ef4444', fontSize: 12, cursor: 'pointer', fontWeight: 500,
-                      }}
-                      onMouseEnter={e => (e.currentTarget.style.background = 'rgba(239,68,68,0.15)')}
-                      onMouseLeave={e => (e.currentTarget.style.background = 'rgba(239,68,68,0.08)')}
-                    >
-                      Delete
-                    </button>
+                    <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                      {c.flagged && c.moderation_status === 'ok' && (
+                        <>
+                          <button onClick={() => handleModerate(c.id, 'approved')} style={{ padding: '4px 10px', background: 'rgba(74,222,128,0.08)', border: '1px solid rgba(74,222,128,0.3)', borderRadius: 5, color: '#4ade80', fontSize: 11, cursor: 'pointer' }}>Approve</button>
+                          <button onClick={() => handleModerate(c.id, 'removed')} style={{ padding: '4px 10px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)', borderRadius: 5, color: '#ef4444', fontSize: 11, cursor: 'pointer' }}>Remove</button>
+                        </>
+                      )}
+                      <button
+                        onClick={() => handleDelete(c.id)}
+                        style={{ padding: '5px 14px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)', borderRadius: 6, color: '#ef4444', fontSize: 12, cursor: 'pointer', fontWeight: 500 }}
+                        onMouseEnter={e => (e.currentTarget.style.background = 'rgba(239,68,68,0.15)')}
+                        onMouseLeave={e => (e.currentTarget.style.background = 'rgba(239,68,68,0.08)')}
+                      >Delete</button>
+                    </div>
                   </td>
                 </tr>
               ))}

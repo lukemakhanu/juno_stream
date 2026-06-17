@@ -37,12 +37,14 @@ func main() {
 		log.Fatalf("db ping: %v", err)
 	}
 
-	accountRepo := postgres.NewAccountRepository(pool)
-	subRepo     := postgres.NewSubscriptionRepository(pool)
-	planRepo    := postgres.NewPlanRepository(pool)
-	mpesaRepo   := postgres.NewMpesaRepository(pool)
+	accountRepo   := postgres.NewAccountRepository(pool)
+	subRepo       := postgres.NewSubscriptionRepository(pool)
+	planRepo      := postgres.NewPlanRepository(pool)
+	mpesaRepo     := postgres.NewMpesaRepository(pool)
 	paymentRepo   := postgres.NewPaymentRepository(pool)
 	analyticsRepo := postgres.NewAnalyticsRepository(pool)
+	settingsRepo  := postgres.NewSettingsRepository(pool)
+	promoRepo     := postgres.NewPromoRepository(pool)
 
 	mpesaClient  := mpesainfra.NewClient(cfg.MpesaConsumerKey, cfg.MpesaConsumerSecret, cfg.MpesaBusinessShortCode, cfg.MpesaPasskey, cfg.MpesaCallbackURL, mpesainfra.Env(cfg.MpesaEnv))
 	mpesaAdapter := mpesainfra.NewAdapter(mpesaClient)
@@ -90,7 +92,7 @@ func main() {
 		createAccountCmd, addMemberCmd, removeMemberCmd,
 		checkout, cancelSubCmd,
 		getAccountQuery, listPlansQuery,
-		paymentRepo, analyticsRepo, adminKey,
+		paymentRepo, analyticsRepo, settingsRepo, planRepo, promoRepo, adminKey,
 		jwtSvc,
 	)
 

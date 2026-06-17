@@ -4,6 +4,8 @@ export interface Profile {
   id: string
   name: string
   avatar_color: string
+  max_age_rating: string
+  has_pin: boolean
 }
 
 async function req<T>(path: string, token: string, method = 'GET', body?: unknown): Promise<T> {
@@ -29,5 +31,11 @@ export const profilesApi = {
   },
   delete(token: string, profileId: string): Promise<void> {
     return req(`/profiles/${profileId}`, token, 'DELETE')
+  },
+  setParentalControls(token: string, profileId: string, pin: string, maxAgeRating: string): Promise<void> {
+    return req(`/profiles/${profileId}/parental-controls`, token, 'PUT', { pin, max_age_rating: maxAgeRating })
+  },
+  verifyPIN(profileId: string, pin: string): Promise<{ valid: boolean }> {
+    return req(`/profiles/${profileId}/verify-pin`, '', 'POST', { pin })
   },
 }

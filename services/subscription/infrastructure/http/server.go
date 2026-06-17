@@ -32,10 +32,13 @@ type Server struct {
 	getAccount *query.GetAccountHandler
 	listPlans  *query.ListPlansHandler
 
-	paymentRepo  *subpostgres.PaymentRepository
+	paymentRepo   *subpostgres.PaymentRepository
 	analyticsRepo *subpostgres.AnalyticsRepository
-	adminKey     string
-	jwt          TokenVerifier
+	settingsRepo  *subpostgres.SettingsRepository
+	planRepo      *subpostgres.PlanRepository
+	promoRepo     *subpostgres.PromoRepository
+	adminKey      string
+	jwt           TokenVerifier
 }
 
 func NewServer(
@@ -49,6 +52,9 @@ func NewServer(
 	listPlans        *query.ListPlansHandler,
 	paymentRepo      *subpostgres.PaymentRepository,
 	analyticsRepo    *subpostgres.AnalyticsRepository,
+	settingsRepo     *subpostgres.SettingsRepository,
+	planRepo         *subpostgres.PlanRepository,
+	promoRepo        *subpostgres.PromoRepository,
 	adminKey         string,
 	jwt              TokenVerifier,
 ) *Server {
@@ -63,6 +69,9 @@ func NewServer(
 		listPlans:        listPlans,
 		paymentRepo:      paymentRepo,
 		analyticsRepo:    analyticsRepo,
+		settingsRepo:     settingsRepo,
+		planRepo:         planRepo,
+		promoRepo:        promoRepo,
 		adminKey:         adminKey,
 		jwt:              jwt,
 	}
@@ -86,6 +95,14 @@ func (s *Server) Handler() http.Handler {
 
 		r.With(s.requireAdminKey).Get("/admin/payments", s.handleAdminListPayments)
 		r.With(s.requireAdminKey).Get("/admin/reports", s.handleAdminReports)
+		r.Post("/promo/validate", s.handleValidatePromo)
+		r.With(s.requireAdminKey).Get("/admin/settings", s.handleAdminGetSettings)
+		r.With(s.requireAdminKey).Put("/admin/settings", s.handleAdminUpdateSettings)
+		r.With(s.requireAdminKey).Get("/admin/plans", s.handleAdminListPlans)
+		r.With(s.requireAdminKey).Put("/admin/plans/{planID}", s.handleAdminUpdatePlan)
+		r.With(s.requireAdminKey).Get("/admin/promo-codes", s.handleAdminListPromos)
+		r.With(s.requireAdminKey).Post("/admin/promo-codes", s.handleAdminCreatePromo)
+		r.With(s.requireAdminKey).Delete("/admin/promo-codes/{id}", s.handleAdminDeactivatePromo)
 	})
 
 	return r
@@ -380,6 +397,150 @@ func (s *Server) handleAdminReports(w http.ResponseWriter, r *http.Request) {
 		"revenue_by_day":      revByDay,
 		"new_subs_by_day":     newByDay,
 	})
+}
+
+func (s *Server) handleValidatePromo(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Code == "" {
+		writeError(w, http.StatusBadRequest, "code is required")
+		return
+	}
+	p, err := s.promoRepo.Validate(r.Context(), body.Code)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":           p.ID,
+		"code":         p.Code,
+		"description":  p.Description,
+		"discount_pct": p.DiscountPct,
+	})
+}
+
+func (s *Server) handleAdminListPromos(w http.ResponseWriter, r *http.Request) {
+	promos, err := s.promoRepo.AdminList(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	type row struct {
+		ID          string  `json:"id"`
+		Code        string  `json:"code"`
+		Description string  `json:"description"`
+		DiscountPct int     `json:"discount_pct"`
+		MaxUses     int     `json:"max_uses"`
+		Uses        int     `json:"uses"`
+		ExpiresAt   *string `json:"expires_at"`
+		IsActive    bool    `json:"is_active"`
+		CreatedAt   string  `json:"created_at"`
+	}
+	out := make([]row, 0, len(promos))
+	for _, p := range promos {
+		var exp *string
+		if p.ExpiresAt != nil {
+			s := p.ExpiresAt.Format(time.RFC3339)
+			exp = &s
+		}
+		out = append(out, row{p.ID, p.Code, p.Description, p.DiscountPct, p.MaxUses, p.Uses, exp, p.IsActive, p.CreatedAt.Format(time.RFC3339)})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"promo_codes": out})
+}
+
+func (s *Server) handleAdminCreatePromo(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Code        string `json:"code"`
+		Description string `json:"description"`
+		DiscountPct int    `json:"discount_pct"`
+		MaxUses     int    `json:"max_uses"`
+		ExpiresAt   string `json:"expires_at"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Code == "" || body.DiscountPct < 1 {
+		writeError(w, http.StatusBadRequest, "code and discount_pct (1-100) are required")
+		return
+	}
+	var exp *time.Time
+	if body.ExpiresAt != "" {
+		if t, err := time.Parse(time.RFC3339, body.ExpiresAt); err == nil {
+			exp = &t
+		} else if t, err := time.Parse("2006-01-02", body.ExpiresAt); err == nil {
+			exp = &t
+		}
+	}
+	id := fmt.Sprintf("promo_%d", time.Now().UnixNano())
+	if err := s.promoRepo.AdminCreate(r.Context(), id, body.Code, body.Description, body.DiscountPct, body.MaxUses, exp); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create promo code")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"id": id})
+}
+
+func (s *Server) handleAdminDeactivatePromo(w http.ResponseWriter, r *http.Request) {
+	if err := s.promoRepo.AdminDeactivate(r.Context(), chi.URLParam(r, "id")); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleAdminGetSettings(w http.ResponseWriter, r *http.Request) {
+	settings, err := s.settingsRepo.GetAll(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	plans, err := s.planRepo.AdminListAll(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"settings": settings, "plans": plans})
+}
+
+func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	var body map[string]string
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	for k, v := range body {
+		if err := s.settingsRepo.Set(r.Context(), k, v); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to save "+k)
+			return
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleAdminListPlans(w http.ResponseWriter, r *http.Request) {
+	plans, err := s.planRepo.AdminListAll(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"plans": plans})
+}
+
+func (s *Server) handleAdminUpdatePlan(w http.ResponseWriter, r *http.Request) {
+	planID := chi.URLParam(r, "planID")
+	var body struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		PriceKES    int64  `json:"price_kes"`
+		MaxSeats    int    `json:"max_seats"`
+		IsActive    bool   `json:"is_active"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if err := s.planRepo.AdminUpdate(r.Context(), planID, body.Name, body.Description, body.PriceKES, body.MaxSeats, body.IsActive); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update plan")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

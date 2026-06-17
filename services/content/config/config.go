@@ -23,6 +23,8 @@ type Config struct {
 	SMTPPassword string
 	SMTPFrom     string
 	NotifyEmails []string // comma-separated list in CONTENT_NOTIFY_EMAILS
+
+	IdentityAddr string // base URL of the identity service, e.g. http://localhost:8083
 }
 
 func Load() (*Config, error) {
@@ -61,6 +63,7 @@ func Load() (*Config, error) {
 		SMTPPassword:     os.Getenv("SMTP_PASSWORD"),
 		SMTPFrom:         getenv("SMTP_FROM", "JUNO Stage <no-reply@junostage.com>"),
 		NotifyEmails:     notifyEmails,
+		IdentityAddr:     getenv("IDENTITY_HTTP_ADDR", "http://localhost:8083"),
 	}, nil
 }
 

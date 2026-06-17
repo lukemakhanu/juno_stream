@@ -211,6 +211,30 @@ func (r *UserRepository) GetNotifyPrefs(ctx context.Context, userID string) (Not
 	return p, err
 }
 
+type NotifyUser struct {
+	Email     string
+	FirstName string
+}
+
+func (r *UserRepository) FindUsersWithNewShowNotify(ctx context.Context) ([]NotifyUser, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT email, first_name FROM users WHERE notify_new_shows = true AND status = 'active'`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []NotifyUser
+	for rows.Next() {
+		var u NotifyUser
+		if err := rows.Scan(&u.Email, &u.FirstName); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
 func (r *UserRepository) SetNotifyPrefs(ctx context.Context, userID string, newShows, digest bool) error {
 	_, err := r.pool.Exec(ctx,
 		`UPDATE users SET notify_new_shows=$1, notify_digest=$2, updated_at=NOW() WHERE id=$3`,
@@ -245,6 +269,11 @@ func (r *UserRepository) SetTOTPEnabled(ctx context.Context, userID string, enab
 	_, err := r.pool.Exec(ctx,
 		`UPDATE users SET totp_enabled=$1, updated_at=NOW() WHERE id=$2`, enabled, userID,
 	)
+	return err
+}
+
+func (r *UserRepository) Delete(ctx context.Context, userID string) error {
+	_, err := r.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID)
 	return err
 }
 

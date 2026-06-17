@@ -25,6 +25,7 @@ import { AdminComments } from './pages/admin/AdminComments'
 import { AdminPayments } from './pages/admin/AdminPayments'
 import { AdminUserDetail } from './pages/admin/AdminUserDetail'
 import { AdminCalendar } from './pages/admin/AdminCalendar'
+import { AdminSettings } from './pages/admin/AdminSettings'
 import { Collections } from './pages/Collections'
 import { ForgotPassword } from './pages/ForgotPassword'
 import { ResetPassword } from './pages/ResetPassword'
@@ -76,6 +77,7 @@ function AppRoutes() {
         <Route path="comments" element={<AdminComments />} />
         <Route path="payments" element={<AdminPayments />} />
         <Route path="calendar" element={<AdminCalendar />} />
+        <Route path="settings" element={<AdminSettings />} />
       </Route>
 
       {/* Public / subscriber routes */}

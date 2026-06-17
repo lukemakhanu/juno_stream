@@ -102,6 +102,13 @@ export const authApi = {
   async totpDisable(token: string): Promise<void> {
     await fetch(`${BASE}/me/totp`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
   },
+  async invalidateSessions(token: string): Promise<void> {
+    await fetch(`${BASE}/me/sessions/invalidate`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
+  },
+  async deleteAccount(token: string): Promise<void> {
+    const res = await fetch(`${BASE}/me`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
+    if (!res.ok) throw new Error('Failed to delete account')
+  },
   async lookupUser(email: string, accessToken: string): Promise<{ UserID: string; FirstName: string; LastName: string }> {
     const res = await fetch(`${BASE}/users/lookup?email=${encodeURIComponent(email)}`, {
       headers: { Authorization: `Bearer ${accessToken}` },

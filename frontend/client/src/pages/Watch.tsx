@@ -1,7 +1,19 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
+import { useProfile } from '../context/ProfileContext'
+import { profilesApi } from '../api/profiles'
 import { contentApi, type EpisodeDetail, type Caption } from '../api/content'
+
+const AGE_RATING_ORDER = ['', 'G', 'PG', 'PG-13', 'R', 'NC-17']
+
+function isRatingBlocked(episodeRating: string, profileMax: string): boolean {
+  if (!profileMax) return false // no restriction set
+  const epIdx = AGE_RATING_ORDER.indexOf(episodeRating)
+  const maxIdx = AGE_RATING_ORDER.indexOf(profileMax)
+  if (epIdx === -1 || maxIdx === -1) return false
+  return epIdx > maxIdx
+}
 
 function useSaveProgress(episode: EpisodeDetail | null, getToken: () => Promise<string | null>) {
   const save = useCallback(async (positionSecs: number, durationSecs: number, completed: boolean) => {
@@ -12,15 +24,19 @@ function useSaveProgress(episode: EpisodeDetail | null, getToken: () => Promise<
   return save
 }
 
-type Gate = 'loading' | 'ok' | 'need-login' | 'need-sub' | 'error'
+type Gate = 'loading' | 'ok' | 'need-login' | 'need-sub' | 'age-blocked' | 'error'
 
 export function Watch() {
   const { episodeId } = useParams<{ episodeId: string }>()
   const navigate = useNavigate()
   const { user, loading: authLoading, getToken } = useAuth()
+  const { activeProfile } = useProfile()
 
   const [gate, setGate] = useState<Gate>('loading')
   const [episode, setEpisode] = useState<EpisodeDetail | null>(null)
+  const [pinInput, setPinInput] = useState('')
+  const [pinError, setPinError] = useState('')
+  const [pinBusy, setPinBusy] = useState(false)
 
   // Must be called unconditionally before any early returns (Rules of Hooks)
   const saveProgress = useSaveProgress(episode, getToken)
@@ -36,7 +52,11 @@ export function Watch() {
       try {
         const ep = await contentApi.getEpisode(episodeId!, token)
         setEpisode(ep)
-        setGate('ok')
+        if (activeProfile && isRatingBlocked(ep.AgeRating, activeProfile.max_age_rating)) {
+          setGate('age-blocked')
+        } else {
+          setGate('ok')
+        }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : ''
         if (msg.includes('403') || msg.includes('subscription')) {
@@ -67,6 +87,53 @@ export function Watch() {
       <p className="serif" style={{ fontSize: 22, color: 'var(--text-primary)', marginBottom: 8 }}>Subscribe to watch</p>
       <p style={{ fontSize: 14, color: 'var(--text-muted)', marginBottom: 20 }}>A Juno Stage subscription unlocks all shows and episodes.</p>
       <button onClick={() => navigate('/subscribe')} style={goldBtn}>See plans</button>
+    </FullScreenMessage>
+  )
+
+  if (gate === 'age-blocked') return (
+    <FullScreenMessage>
+      <p className="serif" style={{ fontSize: 22, color: 'var(--text-primary)', marginBottom: 8 }}>
+        Content restricted
+      </p>
+      <p style={{ fontSize: 14, color: 'var(--text-muted)', marginBottom: 20 }}>
+        This content is rated {episode?.AgeRating || 'restricted'} and exceeds the limit for the active profile.
+        {activeProfile?.has_pin ? ' Enter the profile PIN to continue.' : ''}
+      </p>
+      {activeProfile?.has_pin ? (
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+          <input
+            type="password"
+            inputMode="numeric"
+            maxLength={6}
+            value={pinInput}
+            onChange={e => { setPinInput(e.target.value); setPinError('') }}
+            placeholder="Profile PIN"
+            style={{
+              background: 'var(--ink-lift)', border: '1px solid var(--gold-dim)', borderRadius: 8,
+              padding: '10px 16px', color: 'var(--text-primary)', fontSize: 18,
+              letterSpacing: '0.2em', textAlign: 'center', width: 140, outline: 'none',
+            }}
+          />
+          {pinError && <p style={{ fontSize: 13, color: '#ef4444', margin: 0 }}>{pinError}</p>}
+          <button
+            disabled={pinBusy || pinInput.length === 0}
+            onClick={async () => {
+              if (!activeProfile || !episode) return
+              setPinBusy(true)
+              try {
+                const res = await profilesApi.verifyPIN(activeProfile.id, pinInput)
+                if (res.valid) { setGate('ok') } else { setPinError('Incorrect PIN'); setPinInput('') }
+              } catch { setPinError('Could not verify PIN') }
+              finally { setPinBusy(false) }
+            }}
+            style={goldBtn}
+          >
+            {pinBusy ? 'Verifying…' : 'Unlock'}
+          </button>
+        </div>
+      ) : (
+        <button onClick={() => navigate(-1)} style={{ background: 'none', border: 'none', color: 'var(--gold)', cursor: 'pointer', fontSize: 14 }}>← Go back</button>
+      )}
     </FullScreenMessage>
   )
 

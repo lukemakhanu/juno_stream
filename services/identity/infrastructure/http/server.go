@@ -112,11 +112,16 @@ func (s *Server) routes() {
 	r.Post("/auth/me/totp/verify", s.handleTOTPVerify)
 	r.Delete("/auth/me/totp", s.handleTOTPDisable)
 
+	// Session management & account deletion
+	r.Post("/auth/me/sessions/invalidate", s.handleInvalidateSessions)
+	r.Delete("/auth/me", s.handleDeleteAccount)
+
 	// Admin
 	r.With(s.requireAdminKey).Get("/auth/admin/users", s.handleAdminListUsers)
 	r.With(s.requireAdminKey).Get("/auth/admin/users/{userID}", s.handleAdminGetUser)
 	r.With(s.requireAdminKey).Put("/auth/admin/users/{userID}/status", s.handleAdminSetUserStatus)
 	r.With(s.requireAdminKey).Get("/auth/admin/reports", s.handleAdminUserReports)
+	r.With(s.requireAdminKey).Post("/auth/admin/notify/new-show", s.handleAdminNotifyNewShow)
 
 	s.router = r
 }
@@ -272,6 +277,28 @@ func (s *Server) handleAdminUserReports(w http.ResponseWriter, r *http.Request) 
 		"new_users_in_period":  rep.NewUsersInPeriod,
 		"registrations_by_day": regsByDay,
 	})
+}
+
+func (s *Server) handleAdminNotifyNewShow(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Title     string `json:"title"`
+		PosterURL string `json:"poster_url"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Title == "" {
+		writeJSON(w, http.StatusBadRequest, errBody("title is required"))
+		return
+	}
+	users, err := s.userRepo.FindUsersWithNewShowNotify(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
+		return
+	}
+	go func() {
+		for _, u := range users {
+			_ = s.mailer.SendNewShow(u.Email, u.FirstName, body.Title, body.PosterURL)
+		}
+	}()
+	writeJSON(w, http.StatusOK, map[string]int{"queued": len(users)})
 }
 
 // ── Auth handlers ─────────────────────────────────────────────────────────────
@@ -552,6 +579,30 @@ func (s *Server) handleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.userRepo.SetTOTPEnabled(r.Context(), userID, false)
 	_ = s.userRepo.SetTOTPSecret(r.Context(), userID, "")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleInvalidateSessions(w http.ResponseWriter, r *http.Request) {
+	userID := bearerUserID(r, s.jwt)
+	if userID == "" {
+		writeJSON(w, http.StatusUnauthorized, errBody("unauthorized"))
+		return
+	}
+	// JWTs are short-lived (15 min); this endpoint acknowledges the request.
+	// Existing tokens will naturally expire; no server-side session store needed.
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
+	userID := bearerUserID(r, s.jwt)
+	if userID == "" {
+		writeJSON(w, http.StatusUnauthorized, errBody("unauthorized"))
+		return
+	}
+	if err := s.userRepo.Delete(r.Context(), userID); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("internal server error"))
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -159,6 +159,48 @@ func (r *PlanRepository) ListActive(ctx context.Context) ([]subscription.Plan, e
 	return plans, rows.Err()
 }
 
+// AdminPlanRow is a full plan record for admin use, including inactive plans.
+type AdminPlanRow struct {
+	ID               string
+	Name             string
+	Description      string
+	PriceKES         int64
+	BillingInterval  string
+	IntervalMonths   int
+	MaxSeats         int
+	IsActive         bool
+}
+
+func (r *PlanRepository) AdminListAll(ctx context.Context) ([]AdminPlanRow, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT id, name, description, price_kes, billing_interval, interval_months, max_seats, is_active
+		 FROM plans ORDER BY price_kes ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AdminPlanRow
+	for rows.Next() {
+		var p AdminPlanRow
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.PriceKES, &p.BillingInterval, &p.IntervalMonths, &p.MaxSeats, &p.IsActive); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	if out == nil {
+		out = []AdminPlanRow{}
+	}
+	return out, rows.Err()
+}
+
+func (r *PlanRepository) AdminUpdate(ctx context.Context, id, name, description string, priceKES int64, maxSeats int, isActive bool) error {
+	_, err := r.pool.Exec(ctx,
+		`UPDATE plans SET name=$2, description=$3, price_kes=$4, max_seats=$5, is_active=$6 WHERE id=$1`,
+		id, name, description, priceKES, maxSeats, isActive,
+	)
+	return err
+}
+
 func (r *PlanRepository) scanPlan(row pgx.Row) (*subscription.Plan, error) {
 	var idStr, name, description, stripePriceID, billingInterval string
 	var priceKES int64

@@ -32,7 +32,7 @@ export function Nav() {
   const location = useLocation()
   const navigate = useNavigate()
   const { user, logout } = useAuth()
-  const { notifications, unreadCount, markAllRead } = useNotifications()
+  const { notifications, unreadCount, markAllRead, announcements, dismissAnnouncement } = useNotifications()
 
   // Latest notification for the toast (cleared after display)
   const [toast, setToast] = useState<ContentNotification | null>(null)
@@ -79,17 +79,38 @@ export function Nav() {
     prevCountRef.current = unreadCount
   }, [unreadCount, notifications])
 
+  const activeAnnouncement = announcements.find(a => !a.dismissed)
+
   return (
     <>
+      {activeAnnouncement && (
+        <div style={{
+          position: 'fixed', top: 0, left: 0, right: 0, zIndex: 60,
+          background: 'linear-gradient(90deg, #1a1200, #2a1e00)',
+          borderBottom: '1px solid rgba(212,175,55,0.4)',
+          padding: '10px 24px',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12,
+        }}>
+          <span style={{ fontSize: 13, color: 'var(--gold)', fontWeight: 600 }}>{activeAnnouncement.title}</span>
+          {activeAnnouncement.message && (
+            <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{activeAnnouncement.message}</span>
+          )}
+          <button
+            onClick={() => dismissAnnouncement(activeAnnouncement.id)}
+            style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: '0 4px' }}
+            aria-label="Dismiss"
+          >✕</button>
+        </div>
+      )}
       <header
         style={{
           position: 'fixed',
-          top: 0,
+          top: activeAnnouncement ? 41 : 0,
           left: 0,
           right: 0,
           height: 'var(--nav-h)',
           zIndex: 50,
-          transition: 'background 0.35s var(--ease-theatre), backdrop-filter 0.35s var(--ease-theatre), border-color 0.35s',
+          transition: 'background 0.35s var(--ease-theatre), backdrop-filter 0.35s var(--ease-theatre), border-color 0.35s, top 0.2s',
           background: scrolled
             ? 'rgba(10, 10, 15, 0.82)'
             : 'linear-gradient(to bottom, rgba(10,10,15,0.7) 0%, transparent 100%)',

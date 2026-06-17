@@ -37,6 +37,7 @@ export function AdminLayout() {
           <NavItem to="/admin/comments" icon="💬" label="Comments" />
           <NavItem to="/admin/payments" icon="💳" label="Payments" />
           <NavItem to="/admin/calendar" icon="📅" label="Calendar" />
+          <NavItem to="/admin/settings" icon="⚙" label="Settings" />
           <NavItem to="/" icon="↗" label="View site" />
         </nav>
 

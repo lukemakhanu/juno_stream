@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"log"
@@ -94,7 +95,7 @@ func main() {
 		From:     cfg.SMTPFrom,
 	}, cfg.NotifyEmails)
 
-	// Subscribe to hub events and forward new_show events to email.
+	// Subscribe to hub events and forward new_show events to email + identity notify.
 	emailCh, emailUnsub := hub.Subscribe()
 	go func() {
 		defer emailUnsub()
@@ -104,6 +105,7 @@ func main() {
 				if event.Type == "new_show" {
 					showURL := "http://localhost:5174/shows/" + event.ShowID
 					go emailNotifier.SendNewShow(event.Title, event.Tagline, event.PosterURL, showURL)
+					go notifyIdentityNewShow(cfg.IdentityAddr, cfg.AdminKey, event.Title, event.PosterURL)
 				}
 			case <-ctx.Done():
 				return
@@ -148,6 +150,27 @@ func main() {
 		}
 	}()
 
+	// Auto-publish shows when their scheduled publish_at time arrives.
+	go func() {
+		ticker := time.NewTicker(1 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				ids, err := showRepo.PublishDueShows(ctx)
+				if err != nil {
+					log.Printf("scheduler: %v", err)
+					continue
+				}
+				for _, id := range ids {
+					log.Printf("scheduler: auto-published show %s", id)
+				}
+			}
+		}
+	}()
+
 	<-ctx.Done()
 	log.Println("content service: shutting down…")
 
@@ -156,4 +179,20 @@ func main() {
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
+}
+
+func notifyIdentityNewShow(identityAddr, adminKey, title, posterURL string) {
+	buf, _ := json.Marshal(map[string]string{"title": title, "poster_url": posterURL})
+	req, err := http.NewRequest(http.MethodPost, identityAddr+"/auth/admin/notify/new-show", bytes.NewReader(buf))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Admin-Key", adminKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		log.Printf("identity notify: %v", err)
+		return
+	}
+	resp.Body.Close()
 }

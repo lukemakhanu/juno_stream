@@ -11,11 +11,13 @@ import (
 )
 
 type Profile struct {
-	ID          string
-	UserID      string
-	Name        string
-	AvatarColor string
-	CreatedAt   time.Time
+	ID           string
+	UserID       string
+	Name         string
+	AvatarColor  string
+	MaxAgeRating string
+	HasPIN       bool
+	CreatedAt    time.Time
 }
 
 type ProfileRepository struct{ pool *pgxpool.Pool }
@@ -34,7 +36,8 @@ func (r *ProfileRepository) Create(ctx context.Context, id, userID, name, avatar
 
 func (r *ProfileRepository) ListByUser(ctx context.Context, userID string) ([]Profile, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT id, user_id, name, avatar_color, created_at FROM profiles WHERE user_id=$1 ORDER BY created_at ASC`,
+		`SELECT id, user_id, name, avatar_color, max_age_rating, (pin_hash <> '') AS has_pin, created_at
+		 FROM profiles WHERE user_id=$1 ORDER BY created_at ASC`,
 		userID,
 	)
 	if err != nil {
@@ -45,7 +48,7 @@ func (r *ProfileRepository) ListByUser(ctx context.Context, userID string) ([]Pr
 	var result []Profile
 	for rows.Next() {
 		var p Profile
-		if err := rows.Scan(&p.ID, &p.UserID, &p.Name, &p.AvatarColor, &p.CreatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.UserID, &p.Name, &p.AvatarColor, &p.MaxAgeRating, &p.HasPIN, &p.CreatedAt); err != nil {
 			return nil, err
 		}
 		result = append(result, p)
